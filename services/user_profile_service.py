@@ -16,6 +16,7 @@ from models.user_profile import (
     utc_now,
 )
 from repositories.user_profile_repository import UserProfileRepository
+from services.content_safety_service import content_safety_service
 
 
 class UserProfileService:
@@ -85,7 +86,12 @@ class UserProfileService:
         with self._lock:
             if "display_name" in changes:
                 name = str(changes["display_name"] or "").strip()
-                profile.display_name = (name[:80] if name else "Local user")
+                name = name[:80] if name else "Local user"
+                # The profile name is shown in the header/adaptive panel:
+                # mask inappropriate words instead of displaying them.
+                if content_safety_service.contains_bad_content(name):
+                    name = content_safety_service.mask_text(name)
+                profile.display_name = name
 
             if "preferred_language" in changes:
                 language = str(changes["preferred_language"] or "English").strip().lower()

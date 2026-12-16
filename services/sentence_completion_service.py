@@ -40,6 +40,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from config import Config
 from models.phrase_memory import PhraseMemoryEntry, normalize_context_key, normalize_phrase_tail
 from repositories.phrase_memory_repository import PhraseMemoryRepository
+from services.content_safety_service import content_safety_service
 from services.logging_service import logger
 from services.phrase_corpus import FRAGMENT_ENDINGS, PHRASE_BANK, PHRASE_CORPUS
 
@@ -256,6 +257,23 @@ class SentenceCompletionService:
         caret = len(text) if caret is None else max(0, min(int(caret), len(text)))
         limit = max(1, min(int(limit or MAX_SUGGESTIONS), MAX_SUGGESTIONS))
 
+        # Inappropriate input never produces suggestions.  The caller gets an
+        # empty list plus the masked copy of the text for display.
+        analysis = content_safety_service.analyze(text)
+        if analysis.blocked:
+            return {
+                "success": True,
+                "text": analysis.masked_text,
+                "caret": caret,
+                "clause": "",
+                "clause_start": 0,
+                "suggestions": [],
+                "blocked": True,
+                "cached": False,
+                "elapsed_ms": round((monotonic() - started) * 1000.0, 2),
+            }
+        text = analysis.masked_text
+
         prefix = text[:caret]
         cache_key = "{}|{}|{}|{}".format(prefix, caret, limit, self._normalize_user(user_id))
         cached = self._cache_get(cache_key)
@@ -267,7 +285,11 @@ class SentenceCompletionService:
 
         clause_start = self.clause_start(prefix)
         clause = prefix[clause_start:]
-        suggestions = self._suggest(clause, limit=limit, user_id=user_id)
+        suggestions = [
+            item
+            for item in self._suggest(clause, limit=limit, user_id=user_id)
+            if not content_safety_service.contains_bad_content(item.get("text", ""))
+        ]
 
         result = {
             "success": True,
@@ -295,6 +317,9 @@ class SentenceCompletionService:
         accepted = str(accepted or "").strip()
         caret = len(text) if caret is None else max(0, min(int(caret), len(text)))
         if not accepted:
+            return False
+        if content_safety_service.contains_bad_content(text) or content_safety_service.contains_bad_content(accepted):
+            # Never remember inappropriate phrases in the user's phrase memory.
             return False
 
         prefix = text[:caret]

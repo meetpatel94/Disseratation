@@ -283,6 +283,13 @@ class CustomGestureManager {
                 enabled: String(formData.get('enabled')) === 'true',
                 similarity_threshold: parseFloat(formData.get('similarity_threshold')) || 0.85
             };
+            const filter = window.GestureForgeContentFilter;
+            if (filter && (filter.isBlocked(payload.gesture_name) || filter.isBlocked(payload.description))) {
+                const message = (filter.messages && filter.messages.blocked) ||
+                    'This text contains inappropriate language and is not displayed.';
+                this.notify(message, 'error');
+                return;
+            }
             try {
                 await this.request(`/api/custom-gestures/${encodeURIComponent(gesture.gesture_id)}`, {
                     method: 'PATCH',
@@ -314,6 +321,15 @@ class CustomGestureManager {
 
         if (!payload.gesture_name) {
             this.notify('Gesture name is required.', 'error');
+            return;
+        }
+
+        // Bad words / bad sentences are never accepted or displayed.
+        const filter = window.GestureForgeContentFilter;
+        if (filter && (filter.isBlocked(payload.gesture_name) || filter.isBlocked(payload.description))) {
+            const message = (filter.messages && filter.messages.blocked) ||
+                'This text contains inappropriate language and is not displayed.';
+            this.notify(message, 'error');
             return;
         }
 

@@ -16,6 +16,7 @@ from typing import Dict, Tuple
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from services.content_safety_service import CONTENT_BLOCKED_MESSAGE, content_safety_service
 from services.logging_service import logger
 
 try:
@@ -173,6 +174,11 @@ class TranslationService:
         if not text:
             return True, "", ""
 
+        # Inappropriate content is refused before any provider is contacted.
+        # The blocklist message is returned so callers can hide the text.
+        if content_safety_service.contains_bad_content(text):
+            return False, "", CONTENT_BLOCKED_MESSAGE
+
         target_code = self.lang_codes.get(str(target_lang).lower().strip())
         if not target_code:
             return False, "", f"Unsupported target language: {target_lang}"
@@ -206,6 +212,14 @@ class TranslationService:
             try:
                 translated = self._clean_translation(provider(text, target_code))
                 if translated:
+                    # A provider response is still user-visible text: never
+                    # return inappropriate content, even from an external API.
+                    if content_safety_service.contains_bad_content(translated):
+                        logger.warning(
+                            "%s translation contained filtered content; hidden",
+                            provider_name,
+                        )
+                        continue
                     self._remember(cache_key, translated)
                     return True, translated, provider_name
             except Exception as exc:

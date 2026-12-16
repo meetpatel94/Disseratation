@@ -26,7 +26,14 @@ def create_app() -> Flask:
     @app.context_processor
     def inject_runtime_capabilities():
         """Expose only public deployment feature flags to Jinja templates."""
-        return {"runtime": runtime_capabilities.to_template_config()}
+        from services.content_safety_service import content_safety_service
+
+        return {
+            "runtime": runtime_capabilities.to_template_config(),
+            # The same blocklist powers the browser-side filter so bad words
+            # are hidden immediately, while the server still re-checks APIs.
+            "content_filter": content_safety_service.client_config(),
+        }
 
     # Register all pages/API blueprints in both environments.  Individual routes
     # return a clear deployment-safe response for an operation that genuinely

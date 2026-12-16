@@ -108,6 +108,18 @@ The Studio checks its local phrasebook first, then tries a configured LibreTrans
 
 For sustained use without shared public-service quotas, configure a private or self-hosted LibreTranslate instance with `LIBRETRANSLATE_URL` (and `LIBRETRANSLATE_API_KEY` if required). `TRANSLATION_PROVIDER_TIMEOUT_SECONDS` optionally controls its and MyMemory's request timeout. Public fallbacks may still impose their own limits; a private provider is recommended for continuous classroom or production traffic.
 
+### Content safety filter (bad words & bad sentences are not displayed)
+
+If a user types or signs a bad word or an abusive/threatening sentence, it is **never displayed** and is **never sent to a translation provider**:
+
+* **Local, offline blocklist** — `services/content_safety_service.py` holds a compact multilingual blocklist (English, romanized Hindi/Gujarati, Devanagari and Gujarati forms). No cloud moderation API and no extra dependency, so it works in the Vercel demo too.
+* **Obfuscation tolerant** — leetspeak (`sh1t`, `b!tch`), separated letters (`f.u.c.k`, `f u c k`), wildcard stars (`f*ck`), stretched spellings (`fuuuck`) and common inflections (`bitches`, `killing`) are detected, while ordinary words such as `class`, `hello`, `assess`, `cocktail` are left untouched.
+* **Studio** — the sentence box masks flagged text immediately (`****`) and shows a filter notice; the translation box displays `This sentence contains filtered language and is not displayed.` instead of the text. Word chips, sentence completions and the autocomplete dropdown return nothing for bad input. The API refuses to translate flagged text (`/api/studio/translate` returns `blocked: true`), so nothing bad is sent to MyMemory/LibreTranslate/Google, and a provider response is checked too before it is displayed.
+* **Shared state** — `recognition_state` masks the sentence on every write path (typed text and recognised letters) and reports `sentence_filtered: true`.
+* **Connect** — inappropriate chat messages are rejected before relay (`inappropriate_content` error) and display names containing bad words are refused; the timeline also masks any flagged text from older clients.
+* **Custom gestures / profile names** — bad gesture names/descriptions and profile display names are rejected or masked instead of being shown.
+* **Browser mirror** — the same blocklist is injected into `base.html` (`window.GestureForgeContentFilterPolicy`) and used by `static/js/global/content_safety.js`, so masking happens instantly on the client; the server repeats the check for API safety. Tests: `tests/test_content_safety.py` and `tests/test_content_safety_frontend.js`.
+
 ---
 
 ## 🌟 Key Features

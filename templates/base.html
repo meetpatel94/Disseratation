@@ -295,7 +295,9 @@
             'persistentMemoryAvailable': runtime.persistent_memory_available,
             'deploymentLabel': runtime.deployment_label
         } | tojson }};
+        window.GestureForgeContentFilterPolicy = {{ content_filter | tojson }};
     </script>
+    <script src="{{ url_for('static', filename='js/global/content_safety.js') }}"></script>
     <script src="{{ url_for('static', filename='js/global/navigation.js') }}"></script>
     <script src="{{ url_for('static', filename='js/global/browser_camera.js') }}"></script>
     <script src="{{ url_for('static', filename='js/global/hand_scroll_controller.js') }}"></script>

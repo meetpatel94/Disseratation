@@ -45,8 +45,86 @@ class StudioSignManager {
         this.metaTargetLang = document.getElementById('meta-target-lang');
         this.translatedBox = document.getElementById('translated-output-box');
         this.translationStatus = document.getElementById('translation-status-text');
+        this.filterNotice = document.getElementById('content-filter-notice');
 
         this.init();
+    }
+
+    /**
+     * Shared browser-side content filter (mirrors the server blocklist).
+     * Bad words or abusive sentences must never be displayed.
+     */
+    contentFilter() {
+        return window.GestureForgeContentFilter || null;
+    }
+
+    filterText(text) {
+        const raw = String(text || '');
+        const filter = this.contentFilter();
+        if (!filter) {
+            return { blocked: false, maskedText: raw, matches: [] };
+        }
+        try {
+            const analysis = filter.analyze(raw);
+            return {
+                blocked: !!analysis.blocked,
+                maskedText: typeof analysis.maskedText === 'string' ? analysis.maskedText : raw,
+                matches: analysis.matches || []
+            };
+        } catch (err) {
+            return { blocked: false, maskedText: raw, matches: [] };
+        }
+    }
+
+    filteredMessage() {
+        const filter = this.contentFilter();
+        if (filter && filter.messages && filter.messages.filtered) {
+            return filter.messages.filtered;
+        }
+        return 'This sentence contains filtered language and is not displayed.';
+    }
+
+    showFilterNotice(message) {
+        if (!this.filterNotice) return;
+        this.filterNotice.textContent = message || this.filteredMessage();
+        this.filterNotice.hidden = false;
+    }
+
+    hideFilterNotice() {
+        if (!this.filterNotice) return;
+        this.filterNotice.hidden = true;
+        this.filterNotice.textContent = '';
+    }
+
+    /**
+     * Replace the sentence box content with the masked copy of flagged text.
+     * Masking preserves length, so the caret position stays valid.
+     */
+    applyMaskedSentence(maskedText) {
+        if (!this.sentenceInput) return maskedText;
+        const caret = this.sentenceInput.selectionStart;
+        this.sentenceInput.value = maskedText;
+        if (caret != null) {
+            try { this.sentenceInput.setSelectionRange(caret, caret); } catch (err) {}
+        }
+        this.showFilterNotice();
+        return maskedText;
+    }
+
+    renderFilteredOutput() {
+        const message = this.filteredMessage();
+        if (this.translatedBox) {
+            this.translatedBox.textContent = message;
+            this.translatedBox.classList.add('is-filtered');
+        }
+        if (this.translationStatus) {
+            this.translationStatus.innerText = 'FILTERED · HIDDEN';
+            this.translationStatus.className = 'text-accent-danger';
+        }
+    }
+
+    clearFilteredOutput() {
+        if (this.translatedBox) this.translatedBox.classList.remove('is-filtered');
     }
 
     init() {
@@ -78,8 +156,16 @@ class StudioSignManager {
         // Manual Keystroke Debouncing
         if (this.sentenceInput) {
             this.sentenceInput.addEventListener('input', () => {
+                let text = this.sentenceInput.value;
+                const analysis = this.filterText(text);
+                if (analysis.blocked) {
+                    // Mask the bad word/sentence immediately so it is never
+                    // visible in the sentence box.
+                    text = this.applyMaskedSentence(analysis.maskedText);
+                } else {
+                    this.hideFilterNotice();
+                }
                 this.updateCounts();
-                const text = this.sentenceInput.value;
                 this.onSentenceChanged(text);
                 this.postSentenceAction('set', text);
             });
@@ -245,14 +331,24 @@ class StudioSignManager {
      * Centralized pipeline called whenever sentence text changes
      */
     onSentenceChanged(sentence, force = false) {
-        this.updateSuggestions(sentence);
         const rawText = String(sentence || '');
-        const text = rawText.trim();
+        const analysis = this.filterText(rawText);
+        let effectiveRaw = rawText;
+        if (analysis.blocked) {
+            // Never feed bad content to the translator, completions, word
+            // suggestions or the display: use the masked text everywhere.
+            effectiveRaw = analysis.maskedText;
+            if (this.sentenceInput && this.sentenceInput.value !== effectiveRaw) {
+                this.applyMaskedSentence(effectiveRaw);
+            }
+        }
+        this.updateSuggestions(effectiveRaw);
+        const text = effectiveRaw.trim();
         const lang = this.targetLangSelect?.value || 'English';
         // A trailing space commits a word; punctuation commits a sentence.
         // Otherwise sign-by-sign letter input waits longer for the word to settle.
-        const wordBoundary = /\s$|[.!?]$/.test(rawText);
-        const key = JSON.stringify([text, lang, wordBoundary]);
+        const wordBoundary = /\s$|[.!?]$/.test(effectiveRaw);
+        const key = JSON.stringify([text, lang, wordBoundary, analysis.blocked]);
         if (force || key !== this.scheduledTranslationKey) {
             this.scheduledTranslationKey = key;
             clearTimeout(this.manualDebounceTimer);
@@ -260,18 +356,25 @@ class StudioSignManager {
             // Keep only the latest queued text; aborting a browser fetch does
             // not stop a provider request already running on the Flask server.
             this.pendingTranslation = null;
-            if (text && this.translatedBox) this.translatedBox.innerText = '';
-            if (!text) {
+            if (analysis.blocked) {
+                // Show only the filter notice, never the original text.
+                this.clearFilteredOutput();
+                this.renderFilteredOutput();
+            } else if (!text) {
+                this.clearFilteredOutput();
                 this.triggerTranslation(text, lang, requestId, true);
             } else if (lang.toLowerCase() === 'english') {
                 // English is the source language, so identity translation is
                 // instant and should never consume a provider request.
+                this.clearFilteredOutput();
                 if (this.translatedBox) this.translatedBox.innerText = text;
                 if (this.translationStatus) {
                     this.translationStatus.innerText = 'TRANSLATED · IDENTITY';
                     this.translationStatus.className = 'text-accent-green';
                 }
             } else {
+                this.clearFilteredOutput();
+                if (this.translatedBox) this.translatedBox.innerText = '';
                 if (this.translationStatus) {
                     this.translationStatus.innerText = 'TRANSLATING...';
                     this.translationStatus.className = 'text-accent-warning';
@@ -299,7 +402,14 @@ class StudioSignManager {
     async triggerTranslation(text, targetLang, requestId, force = false) {
         if (requestId !== this.translationRequestId) return;
 
+        const sourceAnalysis = this.filterText(text);
+        if (sourceAnalysis.blocked) {
+            this.renderFilteredOutput();
+            return;
+        }
+
         if (!text) {
+            this.clearFilteredOutput();
             if (this.translatedBox) this.translatedBox.innerText = 'Start signing...';
             if (this.translationStatus) {
                 this.translationStatus.innerText = 'READY';
@@ -310,7 +420,13 @@ class StudioSignManager {
 
         const cacheKey = JSON.stringify([text, targetLang]);
         if (this.translationCache.has(cacheKey)) {
-            if (this.translatedBox) this.translatedBox.innerText = this.translationCache.get(cacheKey);
+            const cached = this.translationCache.get(cacheKey);
+            if (this.filterText(cached).blocked) {
+                this.renderFilteredOutput();
+                return;
+            }
+            this.clearFilteredOutput();
+            if (this.translatedBox) this.translatedBox.innerText = cached;
             if (this.translationStatus) {
                 this.translationStatus.innerText = 'UPDATED (CACHED)';
                 this.translationStatus.className = 'text-accent-green';
@@ -348,6 +464,12 @@ class StudioSignManager {
             // Ignore an older response if the user has already changed the sentence/language.
             if (requestId !== this.translationRequestId) return;
 
+            // The server refuses to translate inappropriate text.
+            if (data.blocked === true) {
+                this.renderFilteredOutput();
+                return;
+            }
+
             if (!res.ok || data.success !== true || !data.translated_text) {
                 this.scheduledTranslationKey = null;
                 const reason = data.error || `HTTP ${res.status}`;
@@ -356,6 +478,14 @@ class StudioSignManager {
                     this.translationStatus.className = 'text-accent-danger';
                 }
                 console.error('Translation failed:', reason);
+                return;
+            }
+
+            // A provider translation is still user-visible: never display bad
+            // content even if it arrived from an external service.
+            const translatedAnalysis = this.filterText(data.translated_text);
+            if (translatedAnalysis.blocked) {
+                this.renderFilteredOutput();
                 return;
             }
 
@@ -497,10 +627,15 @@ class StudioSignManager {
 
         // Automatic trigger when right-hand fist commits a new letter
         if (syncSentence && this.sentenceInput && typeof recData.sentence === 'string') {
-            if (this.sentenceInput.value !== recData.sentence) {
-                this.sentenceInput.value = recData.sentence;
+            let incoming = recData.sentence;
+            const incomingAnalysis = this.filterText(incoming);
+            if (incomingAnalysis.blocked) {
+                incoming = this.applyMaskedSentence(incomingAnalysis.maskedText);
+            }
+            if (this.sentenceInput.value !== incoming) {
+                this.sentenceInput.value = incoming;
                 this.updateCounts();
-                this.onSentenceChanged(recData.sentence);
+                this.onSentenceChanged(incoming);
             }
         }
     }

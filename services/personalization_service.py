@@ -31,6 +31,7 @@ from repositories.personalization_repository import (
     CustomMappingRepository,
     LearnedGestureRepository,
 )
+from services.content_safety_service import CONTENT_BLOCKED_MESSAGE, content_safety_service
 
 
 def _now() -> str:
@@ -278,6 +279,14 @@ class PersonalizationService:
         if normalized is None:
             return {"success": False, "error": "Unsupported calibration target."}
         target_type, target_value = normalized
+        # Learned gesture labels are shown in the UI and Connect: reject
+        # inappropriate names instead of displaying them.
+        if content_safety_service.contains_bad_content(target_value) or (
+            display_name and content_safety_service.contains_bad_content(display_name)
+        ):
+            return {"success": False, "error": CONTENT_BLOCKED_MESSAGE}
+        if display_name:
+            display_name = content_safety_service.mask_text(str(display_name).strip())[:80]
         try:
             required = int(required_samples or 5)
         except (TypeError, ValueError):
@@ -498,12 +507,16 @@ class PersonalizationService:
 
         with self._lock:
             self._pending_samples.pop(user_id, None)
+            resolved_name = (
+                content_safety_service.mask_text(str(display_name).strip())
+                if display_name else session.target_value
+            )
             learned = self._learn_from_signatures(
                 user_id=user_id,
                 target_type=session.target_type,
                 target_value=session.target_value,
                 signatures=[sample.signature for sample in session.accepted_samples if sample.validated],
-                display_name=display_name or session.target_value,
+                display_name=resolved_name,
                 source="calibration",
             )
             if learned is None:
@@ -588,11 +601,14 @@ class PersonalizationService:
         threshold = max(0.06, min(0.60, (_mean(distances) * 2.5) + 0.06))
         if existing is not None:
             threshold = max(threshold, existing.match_distance_threshold)
+        safe_display_name = content_safety_service.mask_text(
+            str(display_name or target_value)
+        )[:80]
         learned = LearnedGesture(
             learned_id=learned_id or str(uuid4()),
             user_id=user_id,
             gesture_key=gesture_key,
-            display_name=str(display_name or target_value)[:80],
+            display_name=safe_display_name,
             target_type=target_type,
             target_value=target_value,
             centroid=centroid,
@@ -625,6 +641,8 @@ class PersonalizationService:
         target = normalize_calibration_target(correct_label)
         if target is None:
             return {"success": False, "error": "Unsupported correction label."}
+        if content_safety_service.contains_bad_content(target[1]):
+            return {"success": False, "error": CONTENT_BLOCKED_MESSAGE}
         with self._lock:
             if observation is None:
                 latest_by_hand = self._latest.get(user_id, {})
@@ -692,7 +710,7 @@ class PersonalizationService:
         mapping = CustomGestureMapping(
             user_id=user_id,
             learned_gesture_id=learned.learned_id,
-            name=str(name or learned.display_name)[:80],
+            name=content_safety_service.mask_text(str(name or learned.display_name))[:80],
             action=normalized_action,
         )
         # Reuse an existing mapping id for the learned gesture when possible.

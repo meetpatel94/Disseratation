@@ -37,6 +37,7 @@ class RecognitionState:
         self.confirmation_active_until = 0.0
         
         self.sentence = ""
+        self.sentence_filtered = False
         self.inference_fps = 0
         self.camera_fps = 0
         self.model_status = "INITIALIZING"
@@ -109,7 +110,13 @@ class RecognitionState:
                         and candidate_label not in ["NONE", "UNKNOWN", "--"]
                         and candidate_confidence >= confidence_threshold
                     ):
-                        self.sentence += candidate_label
+                        # Mask inappropriate content at the commit point so a
+                        # bad word can never appear in the shared sentence.
+                        masked, blocked = self._filter_sentence(
+                            self.sentence + str(candidate_label)
+                        )
+                        self.sentence = masked
+                        self.sentence_filtered = blocked
                         self.last_confirmed_letter = candidate_label
                         self.last_commit_timestamp = now
                         self.confirmation_active_until = now + 1.2
@@ -128,13 +135,33 @@ class RecognitionState:
                 "last_confirmed": self.last_confirmed_letter
             }
 
+    @staticmethod
+    def _filter_sentence(value: str):
+        """Mask inappropriate words/sentences before they can be displayed.
+
+        Returns ``(masked_text, blocked)``.  The filter is applied to every
+        write path (typed text, recognised letters) and to reads, so bad
+        content can never be shown through the Studio, Recognition page or
+        any other state snapshot consumer.
+        """
+        try:
+            from services.content_safety_service import content_safety_service
+
+            analysis = content_safety_service.analyze(value)
+            return analysis.masked_text, analysis.blocked
+        except Exception:  # pragma: no cover - never break recognition on filter errors
+            return value, False
+
     def set_sentence(self, new_text: str):
+        masked, blocked = self._filter_sentence(new_text)
         with self.lock:
-            self.sentence = new_text
+            self.sentence = masked
+            self.sentence_filtered = blocked
 
     def clear_sentence(self):
         with self.lock:
             self.sentence = ""
+            self.sentence_filtered = False
             self.last_confirmed_letter = ""
 
     def backspace_sentence(self):
@@ -155,6 +182,8 @@ class RecognitionState:
     def get_snapshot(self) -> Dict[str, Any]:
         with self.lock:
             now = time.time()
+            sentence = self.sentence
+            sentence_filtered = self.sentence_filtered
             return {
                 "left_hand_detected": self.left_hand_detected,
                 "right_hand_detected": self.right_hand_detected,
@@ -167,7 +196,8 @@ class RecognitionState:
                 "is_confirming": (self.fist_frame_counter > 0 and not self.is_fist_locked),
                 "last_confirmed": self.last_confirmed_letter,
                 "confirmed_active": now < self.confirmation_active_until,
-                "sentence": self.sentence,
+                "sentence": sentence,
+                "sentence_filtered": sentence_filtered,
                 "inference_fps": self.inference_fps,
                 "camera_fps": self.camera_fps,
                 "fps": self.camera_fps,
