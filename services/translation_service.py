@@ -1,14 +1,34 @@
 """GestureForge translation service.
 
 Offline phrasebook handles common sign-language phrases immediately (including
-Gujarati) without external requests. Unknown sentences fall back to Google
-Translate with caching.
+all curated Gujarati and Hindi studio sentences) without external requests.
+Unknown sentences use a resilient multi-provider online chain with caching,
+explicit HTTP timeouts, and per-provider rate-limit cooldowns:
+
+1. Google Translate JSON endpoint (``translate.googleapis.com/translate_a/single``)
+2. MyMemory Translation API (``api.mymemory.translated.net/get``)
+3. ``deep_translator.GoogleTranslator`` (optional fallback when installed)
 """
+import html
+import json
+import os
 import re
 import threading
-from typing import Dict, Tuple
+import time
+from typing import Callable, Dict, Optional, Tuple
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 from services.logging_service import logger
+from services.offline_phrases import OFFLINE_PHRASES
+
+try:
+    import requests
+    HAS_REQUESTS = True
+except ImportError:
+    requests = None
+    HAS_REQUESTS = False
 
 try:
     from deep_translator import GoogleTranslator
@@ -18,9 +38,31 @@ except ImportError:
     HAS_GOOGLE = False
 
 
+_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
+_GOOGLE_GTX_URL = "https://translate.googleapis.com/translate_a/single"
+_MYMEMORY_URL = "https://api.mymemory.translated.net/get"
+_MYMEMORY_WARNINGS = (
+    "MYMEMORY WARNING",
+    "QUERY LENGTH LIMIT EXCEEDED",
+    "PLEASE SELECT TWO DISTINCT LANGUAGES",
+    "INVALID LANGUAGE PAIR",
+    "NO QUERY SPECIFIED",
+)
+
+
+class _ProviderRateLimitedError(RuntimeError):
+    """Raised when an upstream provider signals rate limiting or blocking."""
+
+
 class TranslationService:
     _instance = None
     _instance_lock = threading.Lock()
+    RATE_LIMIT_COOLDOWN_SECONDS = 60.0
+    REQUEST_CONNECT_TIMEOUT = 3.0
+    REQUEST_READ_TIMEOUT = 4.0
 
     def __new__(cls):
         with cls._instance_lock:
@@ -32,6 +74,8 @@ class TranslationService:
     def _initialize(self):
         self.cache: Dict[Tuple[str, str], str] = {}
         self.cache_lock = threading.Lock()
+        self.provider_cooldowns: Dict[str, float] = {}
+        self._session_local = threading.local()
         self.lang_codes = {
             "english": "en", "en": "en", "hindi": "hi", "hi": "hi",
             "gujarati": "gu", "gu": "gu", "marathi": "mr", "mr": "mr",
@@ -41,42 +85,194 @@ class TranslationService:
             "german": "de", "de": "de", "arabic": "ar", "ar": "ar",
             "japanese": "ja", "ja": "ja", "chinese": "zh-CN", "zh-cn": "zh-CN",
         }
-        # Exact phrase translations for common sign-language studio tests/use.
-        self.phrases = {
-            "gu": {
-                "hi": "હાય", "hello": "નમસ્તે", "hi how are you": "હાય, તમે કેમ છો?",
-                "hello how are you": "નમસ્તે, તમે કેમ છો?", "how are you": "તમે કેમ છો?",
-                "i am fine": "હું મજામાં છું.", "i'm fine": "હું મજામાં છું.",
-                "thank you": "આભાર.", "thanks": "આભાર.", "good morning": "સુપ્રભાત.",
-                "good afternoon": "શુભ બપોર.", "good evening": "શુભ સાંજ.",
-                "good night": "શુભ રાત્રિ.", "what is your name": "તમારું નામ શું છે?",
-                "my name is": "મારું નામ છે.", "where are you": "તમે ક્યાં છો?",
-                "i love you": "હું તને પ્રેમ કરું છું.", "please help me": "કૃપા કરીને મને મદદ કરો.",
-                "help me": "મને મદદ કરો.", "sorry": "માફ કરશો.", "yes": "હા.",
-                "no": "ના.", "welcome": "આવકાર છે.", "goodbye": "આવજો.",
-                "i need water": "મને પાણી જોઈએ છે.", "i am happy": "હું ખુશ છું.",
-                "i am sad": "હું દુઃખી છું.", "see you later": "ફરી મળીશું.",
-            },
-            "hi": {
-                "hi": "नमस्ते", "hello": "नमस्ते", "hi how are you": "नमस्ते, आप कैसे हैं?",
-                "hello how are you": "नमस्ते, आप कैसे हैं?", "how are you": "आप कैसे हैं?",
-                "i am fine": "मैं ठीक हूँ।", "i'm fine": "मैं ठीक हूँ।", "thank you": "धन्यवाद।",
-                "thanks": "शुक्रिया।", "good morning": "सुप्रभात।", "good afternoon": "शुभ दोपहर।",
-                "good evening": "शुभ संध्या।", "good night": "शुभ रात्रि।",
-                "what is your name": "आपका नाम क्या है?", "my name is": "मेरा नाम है।",
-                "where are you": "आप कहाँ हैं?", "i love you": "मैं तुमसे प्यार करता हूँ।",
-                "please help me": "कृपया मेरी मदद करें।", "help me": "मेरी मदद करें।",
-                "sorry": "माफ़ कीजिए।", "yes": "हाँ।", "no": "नहीं।", "welcome": "आपका स्वागत है।",
-                "goodbye": "अलविदा।", "i need water": "मुझे पानी चाहिए।", "i am happy": "मैं खुश हूँ।",
-                "i am sad": "मैं दुखी हूँ।", "see you later": "फिर मिलते हैं।",
-            },
+        self.mymemory_codes = {
+            "hi": "hi-IN",
+            "gu": "gu-IN",
+            "mr": "mr-IN",
+            "bn": "bn-IN",
+            "ta": "ta-IN",
+            "te": "te-IN",
+            "pa": "pa-IN",
+            "es": "es-ES",
+            "fr": "fr-FR",
+            "de": "de-DE",
+            "ar": "ar-SA",
+            "ja": "ja-JP",
+            "zh-CN": "zh-CN",
         }
+        # Offline phrasebook covering common greetings and all PHRASE_CORPUS sentences.
+        self.phrases = OFFLINE_PHRASES
 
     @staticmethod
     def _normalize(text: str) -> str:
+        text = text.replace("\u2019", "'").replace("\u2018", "'")
         text = text.casefold().strip()
         text = re.sub(r"[^\w\s']", " ", text)
         return re.sub(r"\s+", " ", text).strip()
+
+    def reset_cooldowns(self) -> None:
+        with self.cache_lock:
+            self.provider_cooldowns.clear()
+
+    def _is_on_cooldown(self, provider_name: str) -> bool:
+        with self.cache_lock:
+            until = self.provider_cooldowns.get(provider_name, 0.0)
+            if until <= 0.0:
+                return False
+            if time.monotonic() >= until:
+                self.provider_cooldowns.pop(provider_name, None)
+                return False
+            return True
+
+    def _mark_rate_limited(self, provider_name: str) -> None:
+        with self.cache_lock:
+            self.provider_cooldowns[provider_name] = (
+                time.monotonic() + self.RATE_LIMIT_COOLDOWN_SECONDS
+            )
+
+    @staticmethod
+    def _looks_rate_limited(exc: Exception) -> bool:
+        if isinstance(exc, _ProviderRateLimitedError):
+            return True
+        if type(exc).__name__ == "TooManyRequests":
+            return True
+        msg = str(exc).lower()
+        return "429" in msg or "too many requests" in msg
+
+    def _get_session(self):
+        session = getattr(self._session_local, "session", None)
+        if session is None:
+            session = requests.Session()
+            self._session_local.session = session
+        return session
+
+    def _http_get(self, url: str, params: Dict[str, str]) -> Tuple[int, str]:
+        headers = {
+            "User-Agent": _USER_AGENT,
+            "Accept": "application/json, text/plain, */*",
+        }
+        if HAS_REQUESTS and requests is not None:
+            response = self._get_session().get(
+                url,
+                params=params,
+                headers=headers,
+                timeout=(self.REQUEST_CONNECT_TIMEOUT, self.REQUEST_READ_TIMEOUT),
+            )
+            return response.status_code, response.text
+
+        query = urlencode(params)
+        req = Request(f"{url}?{query}", headers=headers)
+        try:
+            with urlopen(req, timeout=self.REQUEST_READ_TIMEOUT) as response:
+                status = getattr(response, "status", 200)
+                body = response.read().decode("utf-8", errors="replace")
+                return status, body
+        except HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            return exc.code, body
+
+    def _translate_google_gtx(self, text: str, target_code: str) -> str:
+        status, body = self._http_get(
+            _GOOGLE_GTX_URL,
+            {
+                "client": "gtx",
+                "sl": "en",
+                "tl": target_code,
+                "dt": "t",
+                "q": text,
+            },
+        )
+        if status in (403, 429):
+            raise _ProviderRateLimitedError(f"HTTP {status}")
+        if status >= 400:
+            raise RuntimeError(f"HTTP {status}")
+        if "<html" in body[:200].lower():
+            raise _ProviderRateLimitedError("HTML block or CAPTCHA response")
+
+        data = json.loads(body)
+        if not isinstance(data, list) or not data or not isinstance(data[0], list):
+            raise ValueError("Unexpected Google GTX payload")
+
+        parts = [
+            segment[0]
+            for segment in data[0]
+            if isinstance(segment, list) and segment and isinstance(segment[0], str)
+        ]
+        translated = "".join(parts).strip()
+        if not translated:
+            raise ValueError("Google GTX returned empty translation")
+        return translated
+
+    @staticmethod
+    def _clean_mymemory_candidate(value: object) -> Optional[str]:
+        cleaned = html.unescape(str(value or "")).strip()
+        if not cleaned:
+            return None
+        upper = cleaned.upper()
+        if "MYMEMORY WARNING" in upper:
+            raise _ProviderRateLimitedError("MyMemory quota warning")
+        if any(marker in upper for marker in _MYMEMORY_WARNINGS):
+            return None
+        return cleaned
+
+    def _translate_mymemory(self, text: str, target_code: str) -> str:
+        mymemory_target = self.mymemory_codes.get(target_code)
+        if not mymemory_target or len(text.encode("utf-8")) > 500:
+            return ""
+
+        params = {
+            "q": text,
+            "langpair": f"en|{mymemory_target}",
+        }
+        email = os.environ.get("MYMEMORY_EMAIL", "").strip()
+        if email:
+            params["de"] = email
+
+        status, body = self._http_get(_MYMEMORY_URL, params)
+        if status in (403, 429):
+            raise _ProviderRateLimitedError(f"HTTP {status}")
+        if status >= 400:
+            raise RuntimeError(f"HTTP {status}")
+
+        data = json.loads(body)
+        if not isinstance(data, dict):
+            raise ValueError("Unexpected MyMemory payload")
+
+        response_status = data.get("responseStatus")
+        if response_status is not None and str(response_status) != "200":
+            if str(response_status) == "429":
+                raise _ProviderRateLimitedError(f"MyMemory status {response_status}")
+            raise RuntimeError(f"MyMemory status {response_status}")
+
+        response_data = data.get("responseData")
+        if isinstance(response_data, dict):
+            candidate = self._clean_mymemory_candidate(response_data.get("translatedText"))
+            if candidate:
+                return candidate
+
+        matches = data.get("matches")
+        if isinstance(matches, list):
+            for match in matches:
+                if not isinstance(match, dict):
+                    continue
+                candidate = self._clean_mymemory_candidate(match.get("translation"))
+                if candidate:
+                    return candidate
+
+        return ""
+
+    def _translate_google_deep_translator(self, text: str, target_code: str) -> str:
+        if not HAS_GOOGLE or GoogleTranslator is None:
+            return ""
+        translated = GoogleTranslator(source="en", target=target_code).translate(text)
+        return str(translated or "").strip()
+
+    def _online_providers(self) -> Tuple[Tuple[str, Callable[[str, str], str]], ...]:
+        return (
+            ("google_gtx", self._translate_google_gtx),
+            ("mymemory", self._translate_mymemory),
+            ("google", self._translate_google_deep_translator),
+        )
 
     def translate_text(self, text: str, target_lang: str) -> Tuple[bool, str, str]:
         text = str(text or "").strip()
@@ -94,29 +290,66 @@ class TranslationService:
         with self.cache_lock:
             cached = self.cache.get(cache_key)
         if cached:
-            return True, cached, ""
+            return True, cached, "cache"
 
         # Offline exact-phrase match: no network, no API quota, instant response.
         phrase = self.phrases.get(target_code, {}).get(normalized)
         if phrase:
             return True, phrase, "offline phrasebook"
 
-        if not HAS_GOOGLE:
-            return False, "", "Phrase not in offline dictionary. Install dependency: python -m pip install deep-translator"
+        attempted = 0
+        rate_limited = 0
+        skipped_cooldown = 0
 
-        try:
-            translated = GoogleTranslator(source="en", target=target_code).translate(text)
-            translated = str(translated or "").strip()
+        for provider_name, provider_fn in self._online_providers():
+            if provider_name == "google" and (not HAS_GOOGLE or GoogleTranslator is None):
+                continue
+            if self._is_on_cooldown(provider_name):
+                skipped_cooldown += 1
+                continue
+
+            attempted += 1
+            try:
+                translated = str(provider_fn(text, target_code) or "").strip()
+            except Exception as exc:
+                if self._looks_rate_limited(exc):
+                    rate_limited += 1
+                    self._mark_rate_limited(provider_name)
+                    logger.warning(
+                        "Online translation provider %s rate-limited (%s): %s: %s",
+                        provider_name,
+                        target_code,
+                        type(exc).__name__,
+                        exc,
+                    )
+                else:
+                    logger.warning(
+                        "Online translation provider %s failed (%s): %s: %s",
+                        provider_name,
+                        target_code,
+                        type(exc).__name__,
+                        exc,
+                    )
+                continue
+
             if translated:
                 with self.cache_lock:
                     if len(self.cache) >= 512:
                         self.cache.pop(next(iter(self.cache)))
                     self.cache[cache_key] = translated
-                return True, translated, "google"
-            return False, "", "Online provider returned empty text. Try again later."
-        except Exception as exc:
-            logger.warning("Online translation failed (%s): %s", target_code, type(exc).__name__)
-            return False, "", "Online translation is temporarily rate-limited or unavailable. Common phrases still work offline."
+                return True, translated, provider_name
+
+        if rate_limited > 0 or (attempted == 0 and skipped_cooldown > 0):
+            return (
+                False,
+                "",
+                "Online translation is temporarily rate-limited. Common phrases still work offline; please retry shortly.",
+            )
+        return (
+            False,
+            "",
+            "Online translation is currently unavailable. Common phrases still work offline.",
+        )
 
 
 translation_service = TranslationService()

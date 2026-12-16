@@ -52,7 +52,7 @@ def translate():
     if not text:
         return jsonify({"success": True, "translated_text": "", "target_lang": target_lang})
 
-    ok, translated, error = translation_service.translate_text(text, target_lang)
+    ok, translated, info = translation_service.translate_text(text, target_lang)
     payload = {
         "success": ok,
         "original_text": text,
@@ -60,8 +60,10 @@ def translate():
         "target_lang": target_lang,
     }
     if not ok:
-        payload["error"] = error
+        payload["error"] = info
         return jsonify(payload), 502
+    if info:
+        payload["source"] = info
     return jsonify(payload)
 
 @studio_bp.route("/api/studio/sentence/action", methods=["POST"])
