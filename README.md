@@ -102,6 +102,12 @@ pip install -r requirements-local.txt
 python app.py
 ```
 
+### Studio translation provider fallback
+
+The Studio checks its local phrasebook first, then tries a configured LibreTranslate server, MyMemory, and finally the existing Google Translate adapter. It also waits for a short pause in signing/typing, limits each browser to one in-flight translation, and caches successful results so letter-by-letter input does not send a request for every keystroke.
+
+For sustained use without shared public-service quotas, configure a private or self-hosted LibreTranslate instance with `LIBRETRANSLATE_URL` (and `LIBRETRANSLATE_API_KEY` if required). `TRANSLATION_PROVIDER_TIMEOUT_SECONDS` optionally controls its and MyMemory's request timeout. Public fallbacks may still impose their own limits; a private provider is recommended for continuous classroom or production traffic.
+
 ---
 
 ## 🌟 Key Features
