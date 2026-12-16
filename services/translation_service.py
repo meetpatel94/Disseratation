@@ -2,11 +2,10 @@
 
 Offline phrasebook handles common sign-language phrases immediately (including
 Gujarati) without external requests. Unknown sentences fall back to Google
-Translate with caching and a strict request cooldown.
+Translate with caching.
 """
 import re
 import threading
-import time
 from typing import Dict, Tuple
 
 from services.logging_service import logger
@@ -31,11 +30,8 @@ class TranslationService:
             return cls._instance
 
     def _initialize(self):
-        self.cache: Dict[str, str] = {}
+        self.cache: Dict[Tuple[str, str], str] = {}
         self.cache_lock = threading.Lock()
-        self.request_lock = threading.Lock()
-        self.last_request_at = 0.0
-        self.minimum_request_interval = 8.0
         self.lang_codes = {
             "english": "en", "en": "en", "hindi": "hi", "hi": "hi",
             "gujarati": "gu", "gu": "gu", "marathi": "mr", "mr": "mr",
@@ -94,7 +90,7 @@ class TranslationService:
             return True, text, ""
 
         normalized = self._normalize(text)
-        cache_key = f"{normalized}::{target_code}"
+        cache_key = (text, target_code)
         with self.cache_lock:
             cached = self.cache.get(cache_key)
         if cached:
@@ -103,32 +99,24 @@ class TranslationService:
         # Offline exact-phrase match: no network, no API quota, instant response.
         phrase = self.phrases.get(target_code, {}).get(normalized)
         if phrase:
-            with self.cache_lock:
-                self.cache[cache_key] = phrase
             return True, phrase, "offline phrasebook"
 
         if not HAS_GOOGLE:
             return False, "", "Phrase not in offline dictionary. Install dependency: python -m pip install deep-translator"
 
-        # Unknown phrases use one serialized Google request with a long cooldown.
-        with self.request_lock:
-            elapsed = time.monotonic() - self.last_request_at
-            wait_for = self.minimum_request_interval - elapsed
-            if wait_for > 0:
-                time.sleep(wait_for)
-            self.last_request_at = time.monotonic()
-            try:
-                translated = GoogleTranslator(source="auto", target=target_code).translate(text)
-                translated = str(translated or "").strip()
-                if translated and self._normalize(translated) != normalized:
-                    with self.cache_lock:
-                        self.cache[cache_key] = translated
-                    return True, translated, "google"
-                return False, "", "Online provider returned empty or unchanged text. Try again later."
-            except Exception as exc:
-                short_error = str(exc).splitlines()[0][:220]
-                logger.warning("Online translation failed (%s): %s", target_code, short_error)
-                return False, "", "Online translation is temporarily rate-limited or unavailable. Common phrases still work offline."
+        try:
+            translated = GoogleTranslator(source="en", target=target_code).translate(text)
+            translated = str(translated or "").strip()
+            if translated:
+                with self.cache_lock:
+                    if len(self.cache) >= 512:
+                        self.cache.pop(next(iter(self.cache)))
+                    self.cache[cache_key] = translated
+                return True, translated, "google"
+            return False, "", "Online provider returned empty text. Try again later."
+        except Exception as exc:
+            logger.warning("Online translation failed (%s): %s", target_code, type(exc).__name__)
+            return False, "", "Online translation is temporarily rate-limited or unavailable. Common phrases still work offline."
 
 
 translation_service = TranslationService()
