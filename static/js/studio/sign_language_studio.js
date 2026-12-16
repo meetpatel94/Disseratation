@@ -11,12 +11,13 @@ class StudioSignManager {
         this.confidenceThreshold = 70.0;
 
         // Translation Tracker & Cache
-        this.lastTranslatedSentence = null;
-        this.lastTargetLang = "English";
         this.translationCache = new Map();
         this.manualDebounceTimer = null;
         this.translationRequestId = 0;
-        this.translationDebounceMs = 1200;
+        this.translationDebounceMs = 300;
+        this.sentenceRevision = 0;
+        this.pendingSentenceActions = 0;
+        this.sentenceActions = Promise.resolve();
 
         // Word Suggestion Tracker & Cache
         this.lastSuggestedPrefix = null;
@@ -63,7 +64,6 @@ class StudioSignManager {
             this.targetLangSelect.addEventListener('change', (e) => {
                 const newLang = e.target.value;
                 if (this.metaTargetLang) this.metaTargetLang.innerText = newLang;
-                this.lastTargetLang = newLang;
                 this.onSentenceChanged(this.sentenceInput ? this.sentenceInput.value : "", true);
             });
         }
@@ -95,32 +95,35 @@ class StudioSignManager {
     clearSentence() {
         this.postSentenceAction('clear');
         if (this.sentenceInput) this.sentenceInput.value = '';
-        if (this.translatedBox) this.translatedBox.innerText = 'Start signing...';
-        if (this.translationStatus) {
-            this.translationStatus.innerText = 'READY';
-            this.translationStatus.className = 'text-accent-green';
-        }
-        this.lastTranslatedSentence = "";
-        this.translationRequestId += 1;
-        if (this.manualDebounceTimer) clearTimeout(this.manualDebounceTimer);
         this.updateCounts();
-        this.updateSuggestions("");
-        if (window.sentenceAutocomplete) window.sentenceAutocomplete.refresh();
+        this.onSentenceChanged('', true);
     }
 
-    async postSentenceAction(action, text = '') {
-        try {
-            const res = await fetch('/api/studio/sentence/action', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action, text })
-            });
-            const data = await res.json();
-            if (this.sentenceInput && data.sentence !== undefined) {
-                this.sentenceInput.value = data.sentence;
-                this.updateCounts();
+    postSentenceAction(action, text = '') {
+        const revision = ++this.sentenceRevision;
+        this.pendingSentenceActions += 1;
+        this.sentenceActions = this.sentenceActions.then(async () => {
+            try {
+                const res = await fetch('/api/studio/sentence/action', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action, text })
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                if (revision === this.sentenceRevision && this.sentenceInput &&
+                    typeof data.sentence === 'string' && this.sentenceInput.value !== data.sentence) {
+                    this.sentenceInput.value = data.sentence;
+                    this.updateCounts();
+                    this.onSentenceChanged(data.sentence);
+                }
+            } catch (err) {
+                console.error('Sentence synchronization failed:', err);
+            } finally {
+                this.pendingSentenceActions -= 1;
             }
-        } catch (err) {}
+        });
+        return this.sentenceActions;
     }
 
     /**
@@ -236,39 +239,46 @@ class StudioSignManager {
      */
     onSentenceChanged(sentence, force = false) {
         this.updateSuggestions(sentence);
-        if (this.manualDebounceTimer) clearTimeout(this.manualDebounceTimer);
-        this.manualDebounceTimer = setTimeout(() => {
-            this.triggerTranslation(sentence, force);
-        }, force ? 0 : this.translationDebounceMs);
+        const text = (sentence || '').trim();
+        const lang = this.targetLangSelect?.value || 'English';
+        const key = JSON.stringify([text, lang]);
+        if (force || key !== this.scheduledTranslationKey) {
+            this.scheduledTranslationKey = key;
+            clearTimeout(this.manualDebounceTimer);
+            const requestId = ++this.translationRequestId;
+            this.translationController?.abort();
+            if (text && this.translatedBox) this.translatedBox.innerText = '';
+            if (!text || force) {
+                this.triggerTranslation(text, lang, requestId);
+            } else {
+                if (this.translationStatus) {
+                    this.translationStatus.innerText = 'TRANSLATING...';
+                    this.translationStatus.className = 'text-accent-warning';
+                }
+                this.manualDebounceTimer = setTimeout(() => {
+                    this.triggerTranslation(text, lang, requestId);
+                }, this.translationDebounceMs);
+            }
+        }
         // Contextual sentence autocomplete reacts to the same change, whether
         // it came from the keyboard or from recognised signs.
         if (window.sentenceAutocomplete) window.sentenceAutocomplete.refresh();
     }
 
     /**
-     * Non-blocking Event-Driven Translation Pipeline with LRU Cache & Request Deduplication
+     * Non-blocking Event-Driven Translation Pipeline with a bounded cache & Request Deduplication
      */
-    async triggerTranslation(sentence, force = false) {
-        const text = (sentence || "").trim();
-        const targetLang = this.targetLangSelect ? this.targetLangSelect.value : this.lastTargetLang;
-
+    async triggerTranslation(text, targetLang, requestId) {
         if (!text) {
-            this.translationRequestId += 1;
             if (this.translatedBox) this.translatedBox.innerText = 'Start signing...';
             if (this.translationStatus) {
                 this.translationStatus.innerText = 'READY';
                 this.translationStatus.className = 'text-accent-green';
             }
-            this.lastTranslatedSentence = "";
             return;
         }
 
-        if (!force && text === this.lastTranslatedSentence && targetLang === this.lastTargetLang) return;
-
-        this.lastTranslatedSentence = text;
-        this.lastTargetLang = targetLang;
-        const requestId = ++this.translationRequestId;
-        const cacheKey = `${text.toLowerCase()}::${targetLang.toLowerCase()}`;
+        const cacheKey = JSON.stringify([text, targetLang]);
 
         if (this.translationCache.has(cacheKey)) {
             if (this.translatedBox) this.translatedBox.innerText = this.translationCache.get(cacheKey);
@@ -284,8 +294,12 @@ class StudioSignManager {
             this.translationStatus.className = 'text-accent-warning';
         }
 
+        const controller = new AbortController();
+        this.translationController = controller;
+        const timeout = setTimeout(() => controller.abort(), 10000);
         try {
             const res = await fetch('/api/studio/translate', {
+                signal: controller.signal,
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ text, target_lang: targetLang })
@@ -296,6 +310,7 @@ class StudioSignManager {
             if (requestId !== this.translationRequestId) return;
 
             if (!res.ok || data.success !== true || !data.translated_text) {
+                this.scheduledTranslationKey = null;
                 const reason = data.error || `HTTP ${res.status}`;
                 if (this.translationStatus) {
                     this.translationStatus.innerText = `FAILED: ${reason}`;
@@ -306,14 +321,9 @@ class StudioSignManager {
             }
 
             const translated = data.translated_text;
-            if (translated.trim().toLowerCase() === text.trim().toLowerCase() && targetLang.toLowerCase() !== 'english') {
-                if (this.translationStatus) {
-                    this.translationStatus.innerText = 'FAILED: Provider returned unchanged text';
-                    this.translationStatus.className = 'text-accent-danger';
-                }
-                return;
+            if (this.translationCache.size >= 128) {
+                this.translationCache.delete(this.translationCache.keys().next().value);
             }
-
             this.translationCache.set(cacheKey, translated);
             if (this.translatedBox) this.translatedBox.innerText = translated;
             if (this.translationStatus) {
@@ -326,7 +336,10 @@ class StudioSignManager {
                 this.translationStatus.innerText = 'FAILED: Check internet / server';
                 this.translationStatus.className = 'text-accent-danger';
             }
+            this.scheduledTranslationKey = null;
             console.error('Translation request error:', err);
+        } finally {
+            clearTimeout(timeout);
         }
     }
 
@@ -347,11 +360,13 @@ class StudioSignManager {
     async fetchStatus() {
         if (!this.isPolling) return;
 
+        const revision = this.sentenceRevision;
+        const wasPending = this.pendingSentenceActions > 0;
         try {
-            const res = await fetch('/api/studio/status');
+            const res = await fetch('/api/studio/status', { cache: 'no-store' });
             if (res.ok) {
                 const recData = await res.json();
-                this.updateStudioUI(recData);
+                this.updateStudioUI(recData, !wasPending && !this.pendingSentenceActions && revision === this.sentenceRevision);
             }
         } catch (err) {
             this.renderPredictionState({
@@ -367,7 +382,7 @@ class StudioSignManager {
         }
     }
 
-    updateStudioUI(recData) {
+    updateStudioUI(recData, syncSentence = true) {
         const leftHandDetected = recData.left_hand_detected === true || recData.hand_detected === true;
         const stablePred = recData.prediction || 'NONE';
         const rawPred = recData.raw_prediction || 'NONE';
@@ -416,7 +431,7 @@ class StudioSignManager {
         }
 
         // Automatic trigger when right-hand fist commits a new letter
-        if (this.sentenceInput && recData.sentence !== undefined) {
+        if (syncSentence && this.sentenceInput && typeof recData.sentence === 'string') {
             if (this.sentenceInput.value !== recData.sentence) {
                 this.sentenceInput.value = recData.sentence;
                 this.updateCounts();
