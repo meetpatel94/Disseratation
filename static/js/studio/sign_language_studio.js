@@ -14,7 +14,14 @@ class StudioSignManager {
         this.translationCache = new Map();
         this.manualDebounceTimer = null;
         this.translationRequestId = 0;
-        this.translationDebounceMs = 300;
+        // Wait for a word boundary or a longer pause while signing letters;
+        // serialize calls and cap public-provider requests per browser.
+        this.translationDebounceMs = 650;
+        this.translationPartialDebounceMs = 1800;
+        this.translationMinIntervalMs = 2500;
+        this.lastTranslationRequestAt = 0;
+        this.translationInFlight = false;
+        this.pendingTranslation = null;
         this.sentenceRevision = 0;
         this.pendingSentenceActions = 0;
         this.sentenceActions = Promise.resolve();
@@ -239,25 +246,45 @@ class StudioSignManager {
      */
     onSentenceChanged(sentence, force = false) {
         this.updateSuggestions(sentence);
-        const text = (sentence || '').trim();
+        const rawText = String(sentence || '');
+        const text = rawText.trim();
         const lang = this.targetLangSelect?.value || 'English';
-        const key = JSON.stringify([text, lang]);
+        // A trailing space commits a word; punctuation commits a sentence.
+        // Otherwise sign-by-sign letter input waits longer for the word to settle.
+        const wordBoundary = /\s$|[.!?]$/.test(rawText);
+        const key = JSON.stringify([text, lang, wordBoundary]);
         if (force || key !== this.scheduledTranslationKey) {
             this.scheduledTranslationKey = key;
             clearTimeout(this.manualDebounceTimer);
             const requestId = ++this.translationRequestId;
-            this.translationController?.abort();
+            // Keep only the latest queued text; aborting a browser fetch does
+            // not stop a provider request already running on the Flask server.
+            this.pendingTranslation = null;
             if (text && this.translatedBox) this.translatedBox.innerText = '';
-            if (!text || force) {
-                this.triggerTranslation(text, lang, requestId);
+            if (!text) {
+                this.triggerTranslation(text, lang, requestId, true);
+            } else if (lang.toLowerCase() === 'english') {
+                // English is the source language, so identity translation is
+                // instant and should never consume a provider request.
+                if (this.translatedBox) this.translatedBox.innerText = text;
+                if (this.translationStatus) {
+                    this.translationStatus.innerText = 'TRANSLATED · IDENTITY';
+                    this.translationStatus.className = 'text-accent-green';
+                }
             } else {
                 if (this.translationStatus) {
                     this.translationStatus.innerText = 'TRANSLATING...';
                     this.translationStatus.className = 'text-accent-warning';
                 }
+                const elapsed = Date.now() - this.lastTranslationRequestAt;
+                const rateLimitWait = Math.max(0, this.translationMinIntervalMs - elapsed);
+                const quietDelay = wordBoundary
+                    ? this.translationDebounceMs
+                    : this.translationPartialDebounceMs;
+                const delay = force ? 0 : Math.max(quietDelay, rateLimitWait);
                 this.manualDebounceTimer = setTimeout(() => {
-                    this.triggerTranslation(text, lang, requestId);
-                }, this.translationDebounceMs);
+                    this.triggerTranslation(text, lang, requestId, force);
+                }, delay);
             }
         }
         // Contextual sentence autocomplete reacts to the same change, whether
@@ -266,9 +293,12 @@ class StudioSignManager {
     }
 
     /**
-     * Non-blocking Event-Driven Translation Pipeline with a bounded cache & Request Deduplication
+     * Non-blocking translation pipeline with client caching, a quiet-period
+     * debounce, one in-flight request, and a minimum request interval.
      */
-    async triggerTranslation(text, targetLang, requestId) {
+    async triggerTranslation(text, targetLang, requestId, force = false) {
+        if (requestId !== this.translationRequestId) return;
+
         if (!text) {
             if (this.translatedBox) this.translatedBox.innerText = 'Start signing...';
             if (this.translationStatus) {
@@ -279,13 +309,20 @@ class StudioSignManager {
         }
 
         const cacheKey = JSON.stringify([text, targetLang]);
-
         if (this.translationCache.has(cacheKey)) {
             if (this.translatedBox) this.translatedBox.innerText = this.translationCache.get(cacheKey);
             if (this.translationStatus) {
                 this.translationStatus.innerText = 'UPDATED (CACHED)';
                 this.translationStatus.className = 'text-accent-green';
             }
+            return;
+        }
+
+        // Never fan out overlapping requests while a sign-by-sign sentence is
+        // still being composed. The completion handler below sends the newest
+        // queued text once the active request has settled.
+        if (this.translationInFlight) {
+            this.pendingTranslation = { text, targetLang, requestId, force };
             return;
         }
 
@@ -296,7 +333,9 @@ class StudioSignManager {
 
         const controller = new AbortController();
         this.translationController = controller;
-        const timeout = setTimeout(() => controller.abort(), 10000);
+        this.translationInFlight = true;
+        this.lastTranslationRequestAt = Date.now();
+        const timeout = setTimeout(() => controller.abort(), 15000);
         try {
             const res = await fetch('/api/studio/translate', {
                 signal: controller.signal,
@@ -327,19 +366,45 @@ class StudioSignManager {
             this.translationCache.set(cacheKey, translated);
             if (this.translatedBox) this.translatedBox.innerText = translated;
             if (this.translationStatus) {
-                this.translationStatus.innerText = 'TRANSLATED';
+                const providerLabels = {
+                    'offline phrasebook': 'OFFLINE',
+                    'LibreTranslate': 'LIBRETRANSLATE',
+                    'MyMemory': 'MYMEMORY',
+                    'Google Translate': 'GOOGLE',
+                    'cache': 'CACHED',
+                    'identity': 'IDENTITY'
+                };
+                const provider = providerLabels[data.provider] || data.provider;
+                this.translationStatus.innerText = provider && provider !== 'IDENTITY'
+                    ? `TRANSLATED · ${provider}`
+                    : 'TRANSLATED';
                 this.translationStatus.className = 'text-accent-green';
             }
         } catch (err) {
             if (requestId !== this.translationRequestId) return;
             if (this.translationStatus) {
-                this.translationStatus.innerText = 'FAILED: Check internet / server';
+                this.translationStatus.innerText = err.name === 'AbortError'
+                    ? 'FAILED: Translation timed out'
+                    : 'FAILED: Check internet / server';
                 this.translationStatus.className = 'text-accent-danger';
             }
             this.scheduledTranslationKey = null;
             console.error('Translation request error:', err);
         } finally {
             clearTimeout(timeout);
+            if (this.translationController === controller) this.translationController = null;
+            this.translationInFlight = false;
+
+            const pending = this.pendingTranslation;
+            this.pendingTranslation = null;
+            if (pending && pending.requestId === this.translationRequestId) {
+                const remaining = pending.force
+                    ? 0
+                    : Math.max(0, this.translationMinIntervalMs - (Date.now() - this.lastTranslationRequestAt));
+                this.manualDebounceTimer = setTimeout(() => {
+                    this.triggerTranslation(pending.text, pending.targetLang, pending.requestId, pending.force);
+                }, remaining);
+            }
         }
     }
 
