@@ -38,6 +38,7 @@ class StudioSignManager {
         this.metaTargetLang = document.getElementById('meta-target-lang');
         this.translatedBox = document.getElementById('translated-output-box');
         this.translationStatus = document.getElementById('translation-status-text');
+        this.btnRetryTranslate = document.getElementById('btn-trigger-translate');
 
         this.init();
     }
@@ -64,6 +65,13 @@ class StudioSignManager {
             this.targetLangSelect.addEventListener('change', (e) => {
                 const newLang = e.target.value;
                 if (this.metaTargetLang) this.metaTargetLang.innerText = newLang;
+                this.onSentenceChanged(this.sentenceInput ? this.sentenceInput.value : "", true);
+            });
+        }
+
+        // Manual Retry / Force Translate Trigger
+        if (this.btnRetryTranslate) {
+            this.btnRetryTranslate.addEventListener('click', () => {
                 this.onSentenceChanged(this.sentenceInput ? this.sentenceInput.value : "", true);
             });
         }
@@ -247,10 +255,11 @@ class StudioSignManager {
             clearTimeout(this.manualDebounceTimer);
             const requestId = ++this.translationRequestId;
             this.translationController?.abort();
-            if (text && this.translatedBox) this.translatedBox.innerText = '';
-            if (!text || force) {
+            this.setRetryButtonVisible(false);
+            if (!text || force || this.translationCache.has(key)) {
                 this.triggerTranslation(text, lang, requestId);
             } else {
+                if (this.translatedBox) this.translatedBox.innerText = '';
                 if (this.translationStatus) {
                     this.translationStatus.innerText = 'TRANSLATING...';
                     this.translationStatus.className = 'text-accent-warning';
@@ -265,11 +274,18 @@ class StudioSignManager {
         if (window.sentenceAutocomplete) window.sentenceAutocomplete.refresh();
     }
 
+    setRetryButtonVisible(visible) {
+        if (!this.btnRetryTranslate) return;
+        this.btnRetryTranslate.style.display = visible ? 'inline-block' : 'none';
+        if (visible) this.btnRetryTranslate.innerText = 'RETRY';
+    }
+
     /**
      * Non-blocking Event-Driven Translation Pipeline with a bounded cache & Request Deduplication
      */
     async triggerTranslation(text, targetLang, requestId) {
         if (!text) {
+            this.setRetryButtonVisible(false);
             if (this.translatedBox) this.translatedBox.innerText = 'Start signing...';
             if (this.translationStatus) {
                 this.translationStatus.innerText = 'READY';
@@ -281,6 +297,7 @@ class StudioSignManager {
         const cacheKey = JSON.stringify([text, targetLang]);
 
         if (this.translationCache.has(cacheKey)) {
+            this.setRetryButtonVisible(false);
             if (this.translatedBox) this.translatedBox.innerText = this.translationCache.get(cacheKey);
             if (this.translationStatus) {
                 this.translationStatus.innerText = 'UPDATED (CACHED)';
@@ -289,6 +306,7 @@ class StudioSignManager {
             return;
         }
 
+        if (this.translatedBox) this.translatedBox.innerText = '';
         if (this.translationStatus) {
             this.translationStatus.innerText = 'TRANSLATING...';
             this.translationStatus.className = 'text-accent-warning';
@@ -296,7 +314,11 @@ class StudioSignManager {
 
         const controller = new AbortController();
         this.translationController = controller;
-        const timeout = setTimeout(() => controller.abort(), 10000);
+        let timedOut = false;
+        const timeout = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+        }, 12000);
         try {
             const res = await fetch('/api/studio/translate', {
                 signal: controller.signal,
@@ -311,6 +333,7 @@ class StudioSignManager {
 
             if (!res.ok || data.success !== true || !data.translated_text) {
                 this.scheduledTranslationKey = null;
+                this.setRetryButtonVisible(true);
                 const reason = data.error || `HTTP ${res.status}`;
                 if (this.translationStatus) {
                     this.translationStatus.innerText = `FAILED: ${reason}`;
@@ -325,15 +348,21 @@ class StudioSignManager {
                 this.translationCache.delete(this.translationCache.keys().next().value);
             }
             this.translationCache.set(cacheKey, translated);
+            this.setRetryButtonVisible(false);
             if (this.translatedBox) this.translatedBox.innerText = translated;
             if (this.translationStatus) {
-                this.translationStatus.innerText = 'TRANSLATED';
+                this.translationStatus.innerText = data.source === 'offline phrasebook'
+                    ? 'TRANSLATED (OFFLINE)'
+                    : 'TRANSLATED';
                 this.translationStatus.className = 'text-accent-green';
             }
         } catch (err) {
             if (requestId !== this.translationRequestId) return;
+            this.setRetryButtonVisible(true);
             if (this.translationStatus) {
-                this.translationStatus.innerText = 'FAILED: Check internet / server';
+                this.translationStatus.innerText = timedOut
+                    ? 'FAILED: Translation timed out'
+                    : 'FAILED: Check internet / server';
                 this.translationStatus.className = 'text-accent-danger';
             }
             this.scheduledTranslationKey = null;

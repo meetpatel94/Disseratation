@@ -174,12 +174,16 @@ class AdaptiveProfileClient {
         // language only when that option exists, so other pages are unaffected.
         const targetLanguage = document.getElementById('select-target-lang');
         if (targetLanguage && profile.preferred_language) {
-            const optionExists = Array.from(targetLanguage.options)
-                .some(option => option.value.toLowerCase() === profile.preferred_language.toLowerCase());
-            if (optionExists) {
-                targetLanguage.value = profile.preferred_language;
+            const matchedOption = Array.from(targetLanguage.options)
+                .find(option => option.value.toLowerCase() === profile.preferred_language.toLowerCase());
+            if (matchedOption) {
+                const changed = targetLanguage.value !== matchedOption.value;
+                targetLanguage.value = matchedOption.value;
                 const meta = document.getElementById('meta-target-lang');
-                if (meta) meta.innerText = profile.preferred_language;
+                if (meta) meta.innerText = matchedOption.value;
+                if (changed) {
+                    targetLanguage.dispatchEvent(new Event('change'));
+                }
             }
         }
     }

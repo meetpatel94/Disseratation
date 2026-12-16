@@ -379,6 +379,11 @@
     gap: 0.6rem;
 }
 
+.meta-item {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .meta-item strong {
     color: var(--text-main);
 }
