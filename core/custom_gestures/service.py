@@ -47,6 +47,7 @@ from core.custom_gestures.gesture_analytics import (
     compute_analytics,
     log_recognition_event,
 )
+from services.content_safety_service import CONTENT_BLOCKED_MESSAGE, content_safety_service
 from services.logging_service import logger
 from services.runtime_capabilities import runtime_capabilities
 
@@ -465,10 +466,12 @@ class CustomGestureService:
             if (detections + corrections_caused) > 0
             else None
         )
+        # Mask any legacy bad content saved before the filter existed so it is
+        # never displayed in the library, details modal or Connect mappings.
         return {
             "gesture_id": metadata.get("gesture_id", ""),
-            "gesture_name": metadata.get("gesture_name", ""),
-            "description": metadata.get("description", ""),
+            "gesture_name": content_safety_service.mask_text(metadata.get("gesture_name", "")),
+            "description": content_safety_service.mask_text(metadata.get("description", "")),
             "hand": metadata.get("hand", "either"),
             "enabled": bool(metadata.get("enabled", True)),
             "sample_count": sample_count,
@@ -496,6 +499,13 @@ class CustomGestureService:
     ) -> Dict[str, Any]:
         safe_id = sanitize_gesture_name(gesture_name)
         friendly_name = str(gesture_name or "").strip()
+        # Gesture names/descriptions are displayed across the Library and
+        # Connect: reject inappropriate content instead of showing it.
+        if content_safety_service.contains_bad_content(friendly_name):
+            return {"success": False, "error": CONTENT_BLOCKED_MESSAGE}
+        description_text = str(description or "").strip()
+        if content_safety_service.contains_bad_content(description_text):
+            return {"success": False, "error": CONTENT_BLOCKED_MESSAGE}
         target = _safe_int(target_samples, 30, 1, 300)
         normalized_hand = self._normalize_hand(hand)
         folder = self._gesture_dir(safe_id)
@@ -654,6 +664,8 @@ class CustomGestureService:
                 new_name = str(changes.get("gesture_name", changes.get("name")) or "").strip()
                 if not new_name:
                     return {"success": False, "error": "Gesture name is required."}
+                if content_safety_service.contains_bad_content(new_name):
+                    return {"success": False, "error": CONTENT_BLOCKED_MESSAGE}
                 new_id = sanitize_gesture_name(new_name)
                 if new_id != safe_id:
                     new_folder = self._gesture_dir(new_id)
@@ -665,7 +677,10 @@ class CustomGestureService:
                 metadata["gesture_name"] = new_name
 
             if "description" in changes:
-                metadata["description"] = str(changes.get("description") or "").strip()
+                new_description = str(changes.get("description") or "").strip()
+                if content_safety_service.contains_bad_content(new_description):
+                    return {"success": False, "error": CONTENT_BLOCKED_MESSAGE}
+                metadata["description"] = new_description
             if "hand" in changes:
                 metadata["hand"] = self._normalize_hand(changes.get("hand"))
             if "enabled" in changes:

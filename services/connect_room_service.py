@@ -24,6 +24,7 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from config import Config
 from core.connect.detector import connect_detector
+from services.content_safety_service import CONTENT_BLOCKED_MESSAGE, content_safety_service
 from services.logging_service import logger
 from services.runtime_capabilities import runtime_capabilities
 
@@ -54,6 +55,7 @@ _ERROR_MESSAGES = {
     "invalid_room": "That room does not exist or has expired.",
     "authentication_failed": "Unable to authenticate for this room.",
     "room_full": "Room is full. A Connect room supports exactly two participants.",
+    "inappropriate_content": CONTENT_BLOCKED_MESSAGE,
 }
 
 
@@ -361,6 +363,10 @@ class ConnectRoomService:
             return None, "display_name_required"
         if len(name) > _MAX_DISPLAY_NAME_LENGTH:
             return None, "display_name_too_long"
+        # A display name is shown to the other participant: reject names that
+        # contain inappropriate words instead of displaying them.
+        if content_safety_service.contains_bad_content(name):
+            return None, "inappropriate_content"
         return name, None
 
     @staticmethod
@@ -776,6 +782,14 @@ class ConnectRoomService:
         symbol = self._bounded_text(payload.get("symbol"), _MAX_GESTURE_SYMBOL_LENGTH)
         if not gesture_id or not meaning:
             return None
+        # Custom gesture names/meanings are user-authored and shown on the
+        # other participant's screen: mask any inappropriate content.
+        meaning_analysis = content_safety_service.analyze(meaning)
+        if meaning_analysis.blocked:
+            meaning = meaning_analysis.masked_text
+            gesture_id_analysis = content_safety_service.analyze(gesture_id)
+            if gesture_id_analysis.blocked:
+                return None
         return {
             "type": "gesture",
             "id": event_id,
@@ -872,6 +886,15 @@ class ConnectRoomService:
                 self._send_error(ws, "not_in_room", "You are not in a room.")
                 return
             room, participant = found
+            # Bad words/sentences are rejected before they reach the other
+            # participant's timeline: nothing inappropriate is ever displayed.
+            if content_safety_service.contains_bad_content(text):
+                self._send_error(
+                    ws,
+                    "inappropriate_content",
+                    CONTENT_BLOCKED_MESSAGE,
+                )
+                return
             event_id = self._bounded_text(payload.get("id") or payload.get("event_id"), _MAX_EVENT_ID_LENGTH)
             event_id = event_id or uuid.uuid4().hex[:16]
             if event_id in participant.seen_event_ids:

@@ -453,8 +453,15 @@
         var symbolEl = '';
         var body = '';
         if (msg.type === 'text') {
+            var filter = contentFilter();
+            var messageText = String(msg.text == null ? '' : msg.text);
+            if (filter && filter.isBlocked(messageText)) {
+                // Never render inappropriate content, even if an older client
+                // managed to put it on the wire.
+                messageText = (filter.messages && filter.messages.blocked) || filteredMessage();
+            }
             symbolEl = '<span class="connect-msg-symbol">💬</span>';
-            body = '<div class="connect-msg-body">' + escapeHtml(msg.text) + '</div>';
+            body = '<div class="connect-msg-body">' + escapeHtml(messageText) + '</div>';
         } else {
             symbolEl = '<span class="connect-msg-symbol">' + escapeHtml(msg.symbol || '✋') + '</span>';
             var kindLabel = msg.kind === 'custom' ? '<span class="msg-kind-label">custom</span>' : '';
@@ -1449,10 +1456,27 @@
         leaveRoomLocally();
     }
 
+    function contentFilter() {
+        return window.GestureForgeContentFilter || null;
+    }
+
+    function filterBlocked(value) {
+        var filter = contentFilter();
+        if (!filter) return false;
+        try { return !!filter.isBlocked(value); } catch (e) { return false; }
+    }
+
+    function filteredMessage() {
+        var filter = contentFilter();
+        return (filter && filter.messages && filter.messages.blocked) ||
+            'This message contains inappropriate language and is not displayed.';
+    }
+
     function validateDisplayName(value) {
         var name = String(value || '').trim();
         if (!name) return 'Display name is required.';
         if (name.length > MAX_DISPLAY_NAME_LENGTH) return 'Display name must be 40 characters or fewer.';
+        if (filterBlocked(name)) return 'Display name contains inappropriate language.';
         return '';
     }
 
@@ -1634,6 +1658,11 @@
             var text = (el.chatInput.value || '').trim();
             if (!text) return;
             if (!conn.room) { toast('Join a room first.', 'error'); return; }
+            // Bad words/sentences are blocked before they can be sent or shown.
+            if (filterBlocked(text)) {
+                toast(filteredMessage(), 'error');
+                return;
+            }
             send({
                 type: 'message',
                 id: 'text-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
