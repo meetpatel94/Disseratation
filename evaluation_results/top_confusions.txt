@@ -1,0 +1,15 @@
+========================================
+TOP CONFUSED CLASSES (Actual -> Predicted)
+========================================
+
+ 1. Z → L : 16 instances
+ 2. W → B : 15 instances
+ 3. Y → S : 14 instances
+ 4. U → L : 9 instances
+ 5. Y → B : 4 instances
+ 6. Y → G : 4 instances
+ 7. Z → K : 4 instances
+ 8. W → X : 3 instances
+ 9. X → T : 2 instances
+10. Y → T : 2 instances
+11. V → O : 1 instances

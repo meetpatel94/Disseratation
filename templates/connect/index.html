@@ -1,0 +1,285 @@
+{% extends "base.html" %}
+{% block title %}Connect — GestureForge AI{% endblock %}
+{% block page_title %}🤝 Connect — Two-Way Gesture Rooms{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/overview.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/connect.css') }}">
+{% endblock %}
+
+{% block content %}
+<div class="connect-page">
+    {% if not runtime.websocket_available %}
+    <section class="deployment-notice" role="note">
+        <span class="deployment-notice-icon" aria-hidden="true">🔌</span>
+        <div>
+            <strong>Connect rooms are local-runtime only</strong>
+            <p>Two-person rooms use a persistent Flask WebSocket relay, which Vercel serverless functions cannot host reliably. The Connect UI and browser-local recognition code remain in the project; run the local desktop runtime to use private rooms.</p>
+        </div>
+    </section>
+    {% endif %}
+    <!-- ============ LOBBY: create / join ============ -->
+    <section id="lobby-view" class="connect-lobby">
+        <div class="card connect-intro-card">
+            <div class="connect-intro-copy">
+                <span class="connect-eyebrow">User 1 ↔ User 2</span>
+                <h3>Communicate with gestures in a private room</h3>
+                <p>
+                    The creator is <strong>User 1</strong> and the joiner is <strong>User 2</strong>.
+                    Both devices use their own camera and recognize gestures locally at the same time.
+                    Only recognized gesture meanings and text travel over WebSocket — never webcam video
+                    or landmarks.
+                </p>
+            </div>
+            <div class="connect-privacy-note">
+                <span>🔒</span>
+                <div>
+                    <strong>Private by design</strong>
+                    <small>Rooms support exactly two participants. Each camera stays on its own device;
+                    conversation history is kept in memory for the session only.</small>
+                </div>
+            </div>
+        </div>
+
+        <div class="connect-lan-help" role="note">
+            <span class="connect-lan-help-icon" aria-hidden="true">📶</span>
+            <div>
+                <strong>Connect another device</strong>
+                <p>Open this same address on the PC and phone. Allow camera access on each device;
+                both users can recognize and send gestures without pausing the other user.</p>
+            </div>
+        </div>
+
+        <div class="connect-lobby-grid">
+            <!-- CREATE -->
+            <div class="card connect-lobby-card">
+                <div class="connect-lobby-icon">📡</div>
+                <h3>Create Room <span class="connect-role-tag">User 1 · Creator</span></h3>
+                <p>Create the private room. Your browser becomes <strong>User 1</strong> and you can
+                gesture as soon as your local camera is enabled.</p>
+                <label class="connect-field-label" for="create-display-name">Display Name</label>
+                <input id="create-display-name" class="connect-lobby-input" type="text" maxlength="40"
+                       autocomplete="name" placeholder="Your name" required>
+                <label class="connect-field-label" for="create-room-password">Room Password</label>
+                <input id="create-room-password" class="connect-lobby-input" type="password" maxlength="128"
+                       minlength="4" autocomplete="new-password" placeholder="Choose a password" required>
+                <button id="btn-create-room" class="btn-toggle connect-primary" type="button">+ Create Room</button>
+                <p id="create-error" class="connect-error-text" hidden></p>
+                <div id="created-room-box" class="connect-created-room" hidden>
+                    <span class="connect-created-label">Room Code · User 1</span>
+                    <div class="connect-code-row">
+                        <span id="room-code-output" class="connect-room-code">GF-••••</span>
+                        <button id="btn-copy-code" class="connect-secondary-btn" type="button">📋 Copy Code</button>
+                    </div>
+                    <p class="connect-muted">Share this code with User 2. Both participants can send
+                    gestures and text at any time.</p>
+                </div>
+            </div>
+
+            <div class="connect-lobby-or" aria-hidden="true"><span>OR</span></div>
+
+            <!-- JOIN -->
+            <div class="card connect-lobby-card">
+                <div class="connect-lobby-icon">🚪</div>
+                <h3>Join Room <span class="connect-role-tag">User 2 · Joiner</span></h3>
+                <p>Enter the room code and password you received. Your browser becomes
+                <strong>User 2</strong> with its own independent camera and recognition.</p>
+                <label class="connect-field-label" for="join-display-name">Your Name</label>
+                <input id="join-display-name" class="connect-lobby-input" type="text" maxlength="40"
+                       autocomplete="name" placeholder="Your name" required>
+                <label class="connect-field-label" for="join-room-input">Room Code</label>
+                <input id="join-room-input" class="connect-lobby-input" type="text" maxlength="8" autocomplete="off"
+                       placeholder="GF-XXXX" spellcheck="false" autocorrect="off" autocapitalize="characters" required>
+                <label class="connect-field-label" for="join-room-password">Room Password</label>
+                <input id="join-room-password" class="connect-lobby-input" type="password" maxlength="128"
+                       minlength="4" autocomplete="new-password" placeholder="Room password" required>
+                <button id="btn-join-room" class="btn-toggle connect-primary" type="button">Join Room</button>
+                <p id="join-error" class="connect-error-text" hidden></p>
+                <p class="connect-muted">Codes look like <strong>GF-K82M</strong> and are not case-sensitive.</p>
+            </div>
+        </div>
+
+        <div class="card connect-legend-card">
+            <span class="connect-eyebrow">Gesture dictionary</span>
+            <h3>Recognized gestures</h3>
+            <p class="connect-muted">Saved custom gestures are matched first — teach your own mapping in
+            <a href="{{ url_for('custom_gestures.custom_gestures_page') }}">Custom Gestures</a> and it will
+            be used by both local Connect recognizers.</p>
+            <div id="connect-legend-chips" class="connect-chip-row"><!-- JS --></div>
+        </div>
+    </section>
+
+    <!-- ============ ROOM VIEW ============ -->
+    <section id="room-view" class="connect-room" hidden>
+        <div class="card connect-room-bar">
+            <div class="connect-room-bar-left">
+                <span class="connect-eyebrow">PRIVATE ROOM</span>
+                <div class="connect-code-row">
+                    <span id="room-code-chip" class="connect-room-code">GF-••••</span>
+                    <button id="btn-copy-code-2" class="connect-secondary-btn" type="button" title="Copy room code">📋 Copy Code</button>
+                    <span id="conn-pill" class="badge">🟡 Connecting…</span>
+                </div>
+                <div id="room-participants" class="connect-room-participants" aria-live="polite"></div>
+            </div>
+            <div class="connect-room-bar-right">
+                <span class="connect-room-hint">Creator: User 1 · Joiner: User 2 · both may gesture anytime</span>
+                <button id="btn-leave-room" class="connect-danger-btn" type="button">✕ Leave Room</button>
+            </div>
+        </div>
+
+        <div class="connect-grid">
+            <!-- ===== YOU ===== -->
+            <div class="card connect-panel">
+                <div class="connect-panel-header">
+                    <div>
+                        <span class="connect-eyebrow">YOU</span>
+                        <h3><span id="you-user-label">Your name</span></h3>
+                        <div class="connect-identity-meta"><span id="you-seat-label">User 1</span> <span id="you-role-tag" class="connect-role-tag">Creator</span></div>
+                    </div>
+                    <span id="you-session-badge" class="badge">🟡 Connecting…</span>
+                </div>
+
+                <div class="feed-container connect-feed">
+                    <video id="connect-local-video" class="connect-local-video" autoplay muted playsinline></video>
+                    <div id="connect-camera-placeholder" class="connect-camera-placeholder">
+                        <span>📷</span>
+                        <strong>Your camera is local to this device</strong>
+                        <small id="camera-placeholder-hint">Turn it on below to recognize gestures.</small>
+                    </div>
+                    <div class="connect-feed-overlay">
+                        <span id="you-cam-badge" class="badge badge-danger">🔴 CAMERA OFF</span>
+                        <span id="you-recognition-badge" class="badge">⚪ RECOGNITION OFF</span>
+                    </div>
+                </div>
+
+                <div class="connect-detection-box">
+                    <div class="connect-detection-main">
+                        <span class="connect-detection-symbol" id="you-symbol">✋</span>
+                        <div>
+                            <div class="connect-detection-state" id="you-state-text">Camera is off — turn it on to send gestures</div>
+                            <div class="connect-detected-row" id="you-detected-row">
+                                <span>Detected:</span>
+                                <strong id="you-detected-value">—</strong>
+                                <span id="you-conf" class="connect-muted"></span>
+                            </div>
+                            <div class="connect-detected-row">
+                                <span>Meaning:</span>
+                                <strong id="you-meaning-value">—</strong>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="connect-progress-track" id="you-progress-track" hidden>
+                        <span id="you-progress-fill" class="connect-progress-fill" style="width: 0%"></span>
+                    </div>
+                    <p class="connect-muted connect-hold-hint" id="you-hold-hint">Hold a recognized gesture for 2s — it is sent exactly once.</p>
+                </div>
+
+                <div class="connect-actions">
+                    <button id="btn-camera-local" class="btn-toggle connect-action-btn" type="button">📷 Turn Camera ON</button>
+                </div>
+                <p class="connect-muted connect-actions-note">Camera and recognition run locally on your device.
+                The other participant receives only the recognized gesture and meaning.</p>
+
+                <div class="connect-history-section">
+                    <div class="connect-history-title">
+                        <span class="connect-eyebrow">My Gesture History <small class="connect-section-hint">sent by you, oldest → newest</small></span>
+                        <span id="my-history-count" class="connect-history-count">0</span>
+                    </div>
+                    <div id="my-gesture-history" class="connect-history-list">
+                        <div id="my-history-empty" class="connect-empty-state">Gestures you send will appear here in order.</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ===== OTHER USER ===== -->
+            <div class="card connect-panel">
+                <div class="connect-panel-header">
+                    <div>
+                        <span class="connect-eyebrow">OTHER USER</span>
+                        <h3><span id="other-user-label">Waiting for participant</span></h3>
+                        <div class="connect-identity-meta"><span id="other-seat-label">User 2</span> <span id="other-role-tag" class="connect-role-tag">Joiner</span></div>
+                    </div>
+                    <span id="other-conn-pill" class="badge badge-danger">🔴 Disconnected</span>
+                </div>
+
+                <div id="other-waiting" class="connect-waiting">
+                    <span class="connect-waiting-icon">🤝</span>
+                    <p id="other-presence-text">Room is ready for the other participant.</p>
+                    <p class="connect-muted" id="other-waiting-tip">Share the room code so User 2 can join.</p>
+                </div>
+
+                <div id="other-gesture-box" class="connect-other-gesture" hidden>
+                    <div class="connect-other-status-row">
+                        <span id="other-camera-badge" class="badge">⚪ CAMERA UNKNOWN</span>
+                        <span id="other-recognition-badge" class="badge">⚪ RECOGNITION UNKNOWN</span>
+                    </div>
+
+                    <div class="connect-last-gesture">
+                        <span class="connect-eyebrow">Last Gesture <small class="connect-section-hint">latest received</small></span>
+                        <div class="connect-other-main">
+                            <span id="other-symbol" class="connect-other-symbol">—</span>
+                            <div class="connect-other-copy">
+                                <div id="other-meaning" class="connect-other-meaning">—</div>
+                                <div id="other-meta" class="connect-muted">No gesture received yet</div>
+                            </div>
+                        </div>
+                        <button id="btn-replay-gesture" class="connect-secondary-btn" type="button" hidden>▶ Replay Gesture</button>
+                        <div id="other-replay-note" class="connect-muted" hidden></div>
+                    </div>
+
+                    <div class="connect-history-section">
+                        <div class="connect-history-title">
+                            <span class="connect-eyebrow">Gesture History <small class="connect-section-hint">all received, oldest → newest</small></span>
+                            <span id="other-history-count" class="connect-history-count">0</span>
+                        </div>
+                        <div id="other-gesture-history" class="connect-history-list">
+                            <div id="other-history-empty" class="connect-empty-state">Gestures received from this user will appear here in order.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ===== COMMUNICATION TIMELINE ===== -->
+        <div class="card connect-timeline-card">
+            <div class="connect-timeline-head">
+                <div>
+                    <span class="connect-eyebrow">Session communication</span>
+                    <h3>Timeline · both users</h3>
+                </div>
+                <span id="timeline-count" class="connect-muted">0 messages</span>
+            </div>
+            <div id="connect-timeline" class="connect-timeline">
+                <div id="timeline-empty" class="connect-empty-state">No messages yet — either user can send a gesture or text.</div>
+            </div>
+            <form id="chat-form" class="connect-chat-form" autocomplete="off">
+                <input id="chat-input" type="text" maxlength="600" placeholder="Type a message…" aria-label="Chat message">
+                <button id="btn-chat-send" class="btn-toggle connect-primary connect-send-btn" type="submit">Send</button>
+            </form>
+        </div>
+    </section>
+
+    <!-- replay modal -->
+    <div id="replay-modal-overlay" class="connect-modal-overlay" hidden>
+        <div class="connect-modal" role="dialog" aria-modal="true" aria-labelledby="replay-modal-title">
+            <div class="connect-modal-header">
+                <h3 id="replay-modal-title">Replay Gesture</h3>
+                <button id="btn-close-replay" class="connect-icon-btn" type="button" aria-label="Close">×</button>
+            </div>
+            <div class="connect-modal-body">
+                <canvas id="replay-canvas" width="260" height="200"></canvas>
+                <p id="replay-modal-name" class="connect-muted"></p>
+            </div>
+        </div>
+    </div>
+
+    <div id="connect-toast" class="connect-toast" role="status" aria-live="polite" hidden></div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<!-- Connect's local recognizer uses the same MediaPipe Hands technology without
+     sending frames or landmarks to the room relay. -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script src="{{ url_for('static', filename='js/connect/connect.js') }}"></script>
+{% endblock %}

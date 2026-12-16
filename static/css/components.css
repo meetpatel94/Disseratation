@@ -1,0 +1,430 @@
+/* Sidebar Header & Brand */
+.brand-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1.5rem;
+    padding: 0 0.4rem;
+}
+
+.btn-hamburger {
+    background: transparent;
+    border: 1px solid var(--border-color);
+    color: var(--text-main);
+    font-size: 1.2rem;
+    cursor: pointer;
+    border-radius: 6px;
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.15s ease;
+}
+
+.btn-hamburger:hover {
+    background: rgba(56, 189, 248, 0.15);
+    border-color: var(--accent-blue);
+    color: var(--accent-blue);
+}
+
+.brand-title {
+    font-size: 1.1rem;
+    font-weight: 800;
+    color: var(--accent-blue);
+    white-space: nowrap;
+    overflow: hidden;
+    transition: opacity 0.2s ease;
+}
+
+#sidebar.collapsed .brand-title {
+    opacity: 0;
+    display: none;
+}
+
+/* Nav Items */
+.nav-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.nav-item a {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.6rem 0.8rem;
+    color: var(--text-muted);
+    text-decoration: none;
+    border-radius: 8px;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+
+.nav-icon {
+    font-size: 1.15rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+}
+
+.nav-label {
+    font-size: 0.9rem;
+    font-weight: 600;
+    transition: opacity 0.2s ease;
+}
+
+#sidebar.collapsed .nav-label {
+    opacity: 0;
+    display: none;
+}
+
+#sidebar.collapsed .nav-item a {
+    justify-content: center;
+    padding: 0.6rem 0;
+}
+
+.nav-item a:hover, .nav-item.active a {
+    background-color: rgba(56, 189, 248, 0.12);
+    color: var(--accent-blue);
+}
+
+/* Tooltip for Collapsed Sidebar */
+#sidebar.collapsed .nav-item,
+#sidebar.collapsed .control-group {
+    position: relative;
+}
+
+#sidebar.collapsed .nav-item:hover::after,
+#sidebar.collapsed .control-group:hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    left: calc(100% + 10px);
+    top: 50%;
+    transform: translateY(-50%);
+    background: #0f172a;
+    color: #f8fafc;
+    border: 1px solid var(--border-color);
+    padding: 0.35rem 0.65rem;
+    border-radius: 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    white-space: nowrap;
+    z-index: 1000;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+}
+
+/* Sidebar Controls */
+.sidebar-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border-color);
+}
+
+.control-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    margin-bottom: 0.25rem;
+    display: block;
+}
+
+#sidebar.collapsed .control-label {
+    display: none;
+}
+
+/* Sensitivity Slider */
+.sensitivity-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.sensitivity-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.sensitivity-val {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--accent-blue);
+}
+
+#sidebar.collapsed .sensitivity-header,
+#sidebar.collapsed .slider-sensitivity {
+    display: none;
+}
+
+.slider-sensitivity {
+    width: 100%;
+    height: 5px;
+    border-radius: 3px;
+    background: #334155;
+    outline: none;
+    cursor: pointer;
+    accent-color: var(--accent-blue);
+}
+
+.btn-toggle {
+    width: 100%;
+    min-height: 36px;
+    padding: 0.5rem 0.75rem;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background-color: var(--bg-dark);
+    color: var(--text-main);
+    cursor: pointer;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.8rem;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+#sidebar:not(.collapsed) .btn-toggle-icon {
+    display: none;
+}
+
+#sidebar:not(.collapsed) .btn-toggle-text {
+    display: inline-block;
+}
+
+#sidebar.collapsed .btn-toggle-text {
+    display: none;
+}
+
+#sidebar.collapsed .btn-toggle-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.15rem;
+}
+
+#sidebar.collapsed .btn-toggle {
+    padding: 0.55rem 0;
+    width: 100%;
+}
+
+.btn-toggle.active {
+    background-color: var(--accent-green);
+    color: #000;
+    border-color: var(--accent-green);
+}
+
+.badge {
+    padding: 0.25rem 0.6rem;
+    border-radius: 12px;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.badge-success { background: rgba(34, 197, 94, 0.2); color: var(--accent-green); }
+.badge-danger { background: rgba(239, 68, 68, 0.2); color: var(--accent-red); }
+
+.card {
+    background-color: var(--panel-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    padding: 1.25rem;
+}
+/* Sidebar Controls */
+.sidebar-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border-color);
+}
+
+.control-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    margin-bottom: 0.2rem;
+    display: block;
+}
+
+#sidebar.collapsed .control-label {
+    display: none;
+}
+
+/* Sensitivity & Scroll Control UI */
+.sensitivity-group, .scroll-sensitivity-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.sensitivity-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.sensitivity-val {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--accent-blue);
+}
+
+#sidebar.collapsed .sensitivity-header,
+#sidebar.collapsed .slider-sensitivity,
+#sidebar.collapsed .select-scroll-level {
+    display: none;
+}
+
+.slider-sensitivity {
+    width: 100%;
+    height: 4px;
+    border-radius: 2px;
+    background: #334155;
+    outline: none;
+    cursor: pointer;
+    accent-color: var(--accent-blue);
+}
+
+.select-scroll-level {
+    width: 100%;
+    background: var(--bg-dark);
+    border: 1px solid var(--border-color);
+    color: var(--text-main);
+    padding: 0.25rem 0.5rem;
+    border-radius: 5px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    outline: none;
+}
+
+.select-scroll-level:focus {
+    border-color: var(--accent-blue);
+}
+
+.btn-toggle {
+    width: 100%;
+    min-height: 34px;
+    padding: 0.45rem 0.75rem;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background-color: var(--bg-dark);
+    color: var(--text-main);
+    cursor: pointer;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.78rem;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+#sidebar:not(.collapsed) .btn-toggle-icon {
+    display: none;
+}
+
+#sidebar:not(.collapsed) .btn-toggle-text {
+    display: inline-block;
+}
+
+#sidebar.collapsed .btn-toggle-text {
+    display: none;
+}
+
+#sidebar.collapsed .btn-toggle-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.15rem;
+}
+
+#sidebar.collapsed .btn-toggle {
+    padding: 0.5rem 0;
+    width: 100%;
+}
+
+.btn-toggle.active {
+    background-color: var(--accent-green);
+    color: #000;
+    border-color: var(--accent-green);
+}
+/* Deployment-safe status notice shown only by the Vercel serverless runtime. */
+.deployment-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin-bottom: 1.1rem;
+    padding: 0.8rem 1rem;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    border-radius: 10px;
+    background: rgba(14, 116, 144, 0.14);
+    color: var(--text-main);
+}
+
+.deployment-notice-icon {
+    font-size: 1.35rem;
+    line-height: 1.2;
+}
+
+.deployment-notice strong {
+    color: var(--accent-blue);
+    font-size: 0.9rem;
+}
+
+.deployment-notice p {
+    margin: 0.2rem 0 0;
+    color: var(--text-muted);
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+.browser-camera-preview {
+    width: 100%;
+    height: 100%;
+    min-height: 220px;
+    display: block;
+    object-fit: cover;
+    background: var(--bg-dark);
+}
+
+.browser-camera-message {
+    margin: 0.7rem 0 0;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    text-align: center;
+}
+
+.browser-camera-message.is-error {
+    color: var(--accent-red);
+}
+
+.feed-container,
+.camera-placeholder-box {
+    position: relative;
+}
+
+.feed-container .browser-camera-message,
+.camera-placeholder-box .browser-camera-message {
+    position: absolute;
+    right: 0.55rem;
+    bottom: 0.45rem;
+    left: 0.55rem;
+    z-index: 2;
+    margin: 0;
+    padding: 0.35rem 0.5rem;
+    border-radius: 5px;
+    background: rgba(15, 23, 42, 0.78);
+}

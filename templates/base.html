@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}GestureForge AI{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/Hide.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/adaptive.css') }}">
+    {% block extra_css %}{% endblock %}
+    <!-- Loaded last so shared responsive rules can safely adapt every module. -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/responsive.css') }}">
+</head>
+<body data-serverless="{{ 'true' if runtime.is_serverless else 'false' }}">
+    <div id="app-container">
+        <!-- MOBILE NAVIGATION SCRIM -->
+        <div id="mobile-nav-scrim" aria-hidden="true"></div>
+
+        <!-- COLLAPSIBLE LEFT SIDEBAR -->
+        <aside id="sidebar" aria-label="Primary navigation">
+            <div>
+                <div class="brand-header">
+                    <button id="sidebar-toggle" class="btn-hamburger" title="Toggle Sidebar">☰</button>
+                    <div class="brand-title">
+                        <span>⚡ GestureForge</span>
+                    </div>
+                </div>
+                <nav>
+                    <ul class="nav-list">
+                        <li class="nav-item Overview" data-tooltip="Overview">
+                            <a href="{{ url_for('overview.overview') }}">
+                                <span class="nav-icon">🏠</span>
+                                <span class="nav-label">Overview</span>
+                            </a>
+                        </li>
+                        <li class="nav-item Air-Drawing" data-tooltip="Air Drawing">
+                            <a href="{{ url_for('drawing.drawing') }}">
+                                <span class="nav-icon">🎨</span>
+                                <span class="nav-label">Air Drawing</span>
+                            </a>
+                        </li>
+                        <li class="nav-item Air-Mouse" data-tooltip="Air Mouse">
+                            <a href="{{ url_for('mouse.mouse') }}">
+                                <span class="nav-icon">🖱️</span>
+                                <span class="nav-label">Air Mouse</span>
+                            </a>
+                        </li>
+                        <li class="nav-item Sign-Alphabet" data-tooltip="Sign Alphabet">
+                            <a href="{{ url_for('alphabet.alphabet') }}">
+                                <span class="nav-icon">🔤</span>
+                                <span class="nav-label">Sign Alphabet</span>
+                            </a>
+                        </li>
+                        <li class="nav-item Sign-Recognition" data-tooltip="Sign Recognition">
+                            <a href="{{ url_for('recognition.recognition') }}">
+                                <span class="nav-icon">🎯</span>
+                                <span class="nav-label">Sign Recognition</span>
+                            </a>
+                        </li>
+                        <li class="nav-item Sign-Language-Studio" data-tooltip="Sign Language Studio">
+                            <a href="{{ url_for('studio.sign_language_studio') }}">
+                                <span class="nav-icon">🤟</span>
+                                <span class="nav-label">Studio</span>
+                            </a>
+                        </li>
+                        <li class="nav-item Sentence-Builder" data-tooltip="Sentence Builder">
+                            <a href="{{ url_for('sentence.sentence') }}">
+                                <span class="nav-icon">📝</span>
+                                <span class="nav-label">Sentence Builder</span>
+                            </a>
+                        </li>
+                        <li class="nav-item Translation" data-tooltip="Translation">
+                            <a href="{{ url_for('translation.translation') }}">
+                                <span class="nav-icon">🌐</span>
+                                <span class="nav-label">Translation</span>
+                            </a>
+                        </li>
+                        <li class="nav-item Custom-Gestures" data-tooltip="Custom Gestures">
+                            <a href="{{ url_for('custom_gestures.custom_gestures_page') }}">
+                                <span class="nav-icon">🧩</span>
+                                <span class="nav-label">Custom Gestures</span>
+                            </a>
+                        </li>
+                        <li class="nav-item Connect" data-tooltip="Connect">
+                            <a href="{{ url_for('connect.connect_page') }}">
+                                <span class="nav-icon">🤝</span>
+                                <span class="nav-label">Connect</span>
+                            </a>
+                        </li>
+                    </ul>
+                </nav>
+            </div>
+
+            <!-- SIDEBAR CONTROLS & SENSITIVITY SETTINGS -->
+            <div class="sidebar-controls">
+                <div class="control-group sensitivity-group" data-tooltip="Cursor Speed">
+                    <div class="sensitivity-header">
+                        <span class="control-label">Cursor Speed</span>
+                        <span id="sensitivity-display" class="sensitivity-val">50%</span>
+                    </div>
+                    <input type="range" id="slider-cursor-sensitivity" min="10" max="100" value="50" step="5" class="slider-sensitivity">
+                </div>
+
+                <div class="control-group scroll-sensitivity-group" data-tooltip="Scroll Sensitivity">
+                    <div class="sensitivity-header">
+                        <span class="control-label">Scroll Speed</span>
+                    </div>
+                    <select id="select-scroll-sensitivity" class="select-scroll-level">
+                        <option value="low">Low</option>
+                        <option value="medium" selected>Medium</option>
+                        <option value="high">High</option>
+                    </select>
+                </div>
+
+                <div class="control-group" data-tooltip="Camera ON/OFF">
+                    <span class="control-label">Camera</span>
+                    <button id="btn-toggle-camera" class="btn-toggle">
+                        <span class="btn-toggle-icon">○</span>
+                        <span class="btn-toggle-text">CAMERA OFF</span>
+                    </button>
+                </div>
+                <div class="control-group" data-tooltip="Air Gesture & Global Hand Scroll ON/OFF">
+                    <span class="control-label">Air Gesture + Scroll</span>
+                    <button id="btn-toggle-gesture" class="btn-toggle">
+                        <span class="btn-toggle-icon">🛑</span>
+                        <span class="btn-toggle-text">AIR GESTURE OFF</span>
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <!-- MAIN CONTENT AREA -->
+        <div id="main-wrapper">
+            <header id="header">
+                <div class="header-title-area">
+                    <button id="mobile-nav-toggle" class="mobile-nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">☰ <span>Menu</span></button>
+                    <h2>{% block page_title %}Dashboard{% endblock %}</h2>
+                </div>
+                <div class="header-status" style="display: flex; gap: 1rem; align-items: center;">
+                    <div id="dwell-container" style="display: flex; align-items: center; gap: 0.5rem; opacity: 0; transition: opacity 0.2s;">
+                        <span style="font-size: 0.75rem; font-weight: 600; color: var(--accent-blue);">DWELL:</span>
+                        <div style="width: 100px; height: 10px; background: rgba(255,255,255,0.1); border-radius: 5px; overflow: hidden;">
+                            <div id="dwell-progress-bar" style="width: 0%; height: 100%; background: var(--accent-blue); transition: width 0.05s linear;"></div>
+                        </div>
+                        <span id="dwell-progress-text" style="font-size: 0.75rem; width: 35px;">0%</span>
+                    </div>
+
+                    <span id="status-fps" class="badge">0 FPS</span>
+                    <span id="status-hand" class="badge badge-danger">NO HAND</span>
+                    <span id="status-gesture" class="badge">NONE</span>
+                    <span id="status-interaction" class="badge" style="background: rgba(56, 189, 248, 0.2); color: var(--accent-blue);">IDLE</span>
+                    <span id="status-adaptive" class="badge adaptive-status-badge">ADAPTIVE AI</span>
+                    <span id="status-intent" class="badge adaptive-status-badge">INTENT: IDLE</span>
+                    <span id="status-unknown" class="badge adaptive-unknown-badge" hidden>UNKNOWN</span>
+                    <button id="adaptive-profile-trigger" class="badge adaptive-profile-trigger" type="button">PROFILE</button>
+                </div>
+            </header>
+
+            <main id="content-area">
+                {% if runtime.is_serverless %}
+                <section class="deployment-notice" role="status" aria-live="polite">
+                    <span class="deployment-notice-icon" aria-hidden="true">☁️</span>
+                    <div>
+                        <strong>Vercel demo mode</strong>
+                        <p>Your camera preview runs directly in this browser. Server-side sign inference, model training, custom-gesture capture, system cursor control, and persistent Connect rooms require the local desktop runtime.</p>
+                    </div>
+                </section>
+                {% endif %}
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+    </div>
+
+    <!-- PERSONALIZED PROFILE & ADAPTIVE RUNTIME PANEL -->
+    <section id="adaptive-profile-panel" hidden aria-labelledby="adaptive-profile-title">
+        <div class="adaptive-panel-header">
+            <h3 id="adaptive-profile-title">Personalized Interaction Profile</h3>
+            <button id="adaptive-profile-close" class="adaptive-close-button" type="button" aria-label="Close profile">×</button>
+        </div>
+        <form id="adaptive-profile-form" class="adaptive-form">
+            <label for="profile-display-name">
+                Display name
+                <input id="profile-display-name" type="text" maxlength="80" autocomplete="off" placeholder="Local user">
+            </label>
+            <label for="profile-language">
+                Preferred translation language
+                <select id="profile-language">
+                    <option value="English">English</option>
+                    <option value="Hindi">Hindi</option>
+                    <option value="Gujarati">Gujarati</option>
+                </select>
+            </label>
+            <label for="profile-module">
+                Preferred workspace
+                <select id="profile-module">
+                    <option value="studio">Sign Language Studio</option>
+                    <option value="recognition">Sign Recognition</option>
+                    <option value="mouse">Air Mouse</option>
+                    <option value="alphabet">Sign Alphabet</option>
+                    <option value="drawing">Air Drawing</option>
+                </select>
+            </label>
+            <label for="profile-cursor-sensitivity">
+                Personalized cursor speed <span id="profile-cursor-value">50%</span>
+                <input id="profile-cursor-sensitivity" type="range" min="10" max="100" step="5" value="50">
+            </label>
+            <label for="profile-scroll-sensitivity">
+                Personalized scroll speed
+                <select id="profile-scroll-sensitivity">
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                </select>
+            </label>
+            <label for="profile-interaction-mode">
+                Interaction mode
+                <select id="profile-interaction-mode">
+                    <option value="adaptive">Adaptive context interpretation</option>
+                    <option value="legacy">Legacy gesture routing</option>
+                </select>
+            </label>
+            <label class="adaptive-check-row" for="profile-learning-enabled">
+                <input id="profile-learning-enabled" type="checkbox" checked>
+                <span>Enable personalized learning and adaptive history</span>
+            </label>
+        </form>
+        <div class="adaptive-panel-actions">
+            <button id="adaptive-profile-save" type="button">SAVE PROFILE</button>
+            <button id="adaptive-profile-reset" type="button">RESET PROFILE</button>
+        </div>
+        <div id="adaptive-profile-message" class="adaptive-panel-message" role="status"></div>
+        <div class="adaptive-live-summary">
+            <div class="adaptive-live-row"><span>Current intent</span><strong id="adaptive-live-intent">IDLE</strong></div>
+            <div class="adaptive-live-row"><span>Gesture state</span><strong id="adaptive-live-gesture">NONE</strong></div>
+            <div class="adaptive-live-row"><span>Temporal motion</span><strong id="adaptive-live-motion">STATIONARY</strong></div>
+            <div class="adaptive-live-row"><span>Unknown detector</span><strong id="adaptive-live-unknown">NO HAND</strong></div>
+            <div class="adaptive-live-row"><span>Prediction source</span><strong id="adaptive-live-source">BASE MODEL</strong></div>
+            <div class="adaptive-live-row"><span>Personalization storage</span><strong id="adaptive-storage-status">CHECKING</strong></div>
+        </div>
+        <div class="adaptive-learning-section">
+            <div class="adaptive-section-heading">
+                <strong>Explicit gesture calibration</strong>
+                <span class="adaptive-help">Only accepted stable derived features are retained. Use the left hand for signs and the right hand for control gestures.</span>
+            </div>
+            <div class="adaptive-calibration-controls">
+                <select id="personalization-target" aria-label="Gesture learning target">
+                    <option value="custom:my gesture">Custom gesture</option>
+                    <option value="ONE_FINGER">Base pose: One finger</option>
+                    <option value="TWO_FINGER">Base pose: Two fingers</option>
+                    <option value="CLOSED_FIST">Base pose: Closed fist</option>
+                    <option value="A">Sign: A</option>
+                    <option value="B">Sign: B</option>
+                </select>
+                <input id="personalization-custom-name" type="text" maxlength="48" placeholder="Custom name" aria-label="Custom gesture name">
+                <button id="personalization-calibration-start" type="button">START</button>
+            </div>
+            <div class="adaptive-calibration-progress" aria-live="polite">
+                <div class="adaptive-progress-track"><span id="personalization-progress-bar"></span></div>
+                <span id="personalization-progress-label">No active calibration</span>
+            </div>
+            <div class="adaptive-panel-actions adaptive-learning-actions">
+                <button id="personalization-capture" type="button" disabled>ACCEPT SAMPLE</button>
+                <button id="personalization-complete" type="button" disabled>COMPLETE</button>
+            </div>
+            <div id="personalization-sample-message" class="adaptive-panel-message" role="status"></div>
+        </div>
+        <div class="adaptive-learning-section">
+            <div class="adaptive-section-heading">
+                <strong>Learned gestures and mappings</strong>
+                <button id="personalization-refresh" class="adaptive-small-button" type="button">REFRESH</button>
+            </div>
+            <div id="personalization-learned-list" class="adaptive-learned-list">
+                <span class="adaptive-help">No validated personal gestures loaded.</span>
+            </div>
+            <div class="adaptive-correction-row">
+                <input id="personalization-correction-label" type="text" maxlength="48" placeholder="Correct label, e.g. B or custom:wave" aria-label="Correction label">
+                <button id="personalization-submit-correction" type="button">LEARN CORRECTION</button>
+            </div>
+            <div class="adaptive-correction-note">Corrections are never learned from ordinary predictions. Submitting this control is explicit validation; use the left hand for A–Z signs and the right hand for control gestures.</div>
+            <button id="personalization-reset" class="adaptive-danger-button" type="button">RESET PERSONALIZED GESTURES</button>
+        </div>
+    </section>
+
+    <script>
+        window.GestureForgeRuntime = {{ {
+            'isServerless': runtime.is_serverless,
+            'browserCameraRequired': runtime.browser_camera_required,
+            'serverCameraAvailable': runtime.server_camera_available,
+            'serverAiAvailable': runtime.server_ai_available,
+            'backgroundWorkersAvailable': runtime.background_workers_available,
+            'systemControlAvailable': runtime.system_control_available,
+            'websocketAvailable': runtime.websocket_available,
+            'persistentMemoryAvailable': runtime.persistent_memory_available,
+            'deploymentLabel': runtime.deployment_label
+        } | tojson }};
+    </script>
+    <script src="{{ url_for('static', filename='js/global/navigation.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/global/browser_camera.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/global/hand_scroll_controller.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/global/state_client.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/global/gesture_client.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/global/adaptive_client.js') }}"></script>
+    {% block extra_js %}{% endblock %}
+</body>
+</html>

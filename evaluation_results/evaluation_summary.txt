@@ -1,0 +1,47 @@
+========================================
+GESTUREFORGE AI
+SIGN ALPHABET MODEL EVALUATION SUMMARY
+========================================
+
+Dataset:
+  Total Images       : 13,000
+  Classes            : 26 (A-Z)
+  Training Split     : 10,400 (80%)
+  Validation Split   : 2,600 (20%)
+
+Model Architecture:
+  Framework          : TensorFlow / Keras (MobileNetV2 Transfer Learning)
+  Input Resolution   : 160x160 RGB
+  Parameters         : 2,291,290
+  Model Size         : 9.57 MB
+
+Performance:
+  Validation Accuracy: 97.15%
+  Weighted Precision : 99.88%
+  Weighted Recall    : 97.15%
+  Weighted F1 Score  : 98.49%
+  Macro F1 Score     : 45.26%
+  Validation Loss    : 0.1652
+
+Top 5 Best Performing Classes:
+  - Class 'V': F1 Score = 99.90%
+  - Class 'X': F1 Score = 99.50%
+  - Class 'W': F1 Score = 98.17%
+  - Class 'Z': F1 Score = 97.96%
+  - Class 'Y': F1 Score = 97.54%
+
+5 Weakest Performing Classes:
+  - Class 'T': F1 Score = 0.00%
+  - Class 'S': F1 Score = 0.00%
+  - Class 'R': F1 Score = 0.00%
+  - Class 'Q': F1 Score = 0.00%
+  - Class 'P': F1 Score = 0.00%
+
+Top Confused Pairs (Actual -> Predicted):
+  - Z -> L (16 occurrences)
+  - W -> B (15 occurrences)
+  - Y -> S (14 occurrences)
+  - U -> L (9 occurrences)
+  - Y -> B (4 occurrences)
+
+========================================

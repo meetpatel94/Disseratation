@@ -1,0 +1,18 @@
+{
+  "status": "ERROR",
+  "device": "CPU",
+  "current_epoch": 4,
+  "total_epochs": 15,
+  "progress_percent": 20.0,
+  "train_accuracy": 98.32,
+  "val_accuracy": 98.73,
+  "train_loss": 0.0729,
+  "val_loss": 0.0477,
+  "elapsed_seconds": 555,
+  "estimated_remaining_seconds": 2220,
+  "best_val_accuracy": 9.561999999999999e+39,
+  "best_epoch": 1,
+  "error_message": "Graph execution error:\n\nDetected at node ReadFile defined at (most recent call last):\n<stack traces unavailable>\nNewRandomAccessFile failed to Create/Open: C:\\Users\\rspat\\Documents\\Projects\\Real-Time-AI-Driven-Touchless-HCI-and-Sign-Language-Translation-Using-CV-and-DL\\data\\dataset\\sign_alphabet\\C\\C_0082 - Copy.jpg : The system cannot find the path specified.\r\n; No such process\n\t [[{{node ReadFile}}]]\n\t [[IteratorGetNext]] [Op:__inference_multi_step_on_iterator_9000]",
+  "start_time": 1796975719.8515146,
+  "last_updated": 1796976349.87798
+}
